@@ -513,6 +513,14 @@ if KwaLite and KwaLite.RegisterAddon and KwaLite.Util then
             },
         },
         refresh = function() SyncPanelState() end,
+        onLoad = function()
+            UpdateQuestSharing()
+            SyncPanelState()
+        end,
+        onLogin = function()
+            UpdateQuestSharing()
+            SyncPanelState()
+        end,
     })
 end
 
@@ -550,20 +558,8 @@ trackerFrame:SetScript("OnEvent", function(_, event)
 end)
 
 questFrame = CreateFrame("Frame")
-questFrame:RegisterEvent("ADDON_LOADED")
-questFrame:RegisterEvent("PLAYER_LOGIN")
 questFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
-    if event == "ADDON_LOADED" then
-        if arg1 == addonName then
-            questFrame:UnregisterEvent("ADDON_LOADED")
-            UpdateQuestSharing()
-            SyncPanelState()
-        end
-    elseif event == "PLAYER_LOGIN" then
-        questFrame:UnregisterEvent("PLAYER_LOGIN")
-        UpdateQuestSharing()
-        SyncPanelState()
-    elseif event == "PLAYER_REGEN_ENABLED" then
+    if event == "PLAYER_REGEN_ENABLED" then
         PumpShareQueue()
     elseif event == "QUEST_ACCEPTED" then
         if not EnsureDB().autoShareQuests then return end

@@ -40,6 +40,8 @@ local activeID
 local minimized = false
 local initialized = false
 local addonOrder = 0
+local loadedAddons = {}
+local loginFired = false
 
 local function EnsureDB()
     if type(KwaLiteDB) ~= "table" then
@@ -59,6 +61,26 @@ local function GetAddonDB(id)
         db.addons[id] = entry
     end
     return entry
+end
+
+-- Shared per-plugin data table stored inside KwaLiteDB so lightweight plugins
+-- do not need their own SavedVariables or ADDON_LOADED boilerplate.
+function KwaLite:GetAddonData(id, defaults)
+    if type(id) ~= "string" or id == "" then
+        error("KwaLite:GetAddonData requires an addon id")
+    end
+    local entry = GetAddonDB(id)
+    if type(entry.data) ~= "table" then
+        entry.data = {}
+    end
+    if type(defaults) == "table" then
+        for key, value in pairs(defaults) do
+            if entry.data[key] == nil then
+                entry.data[key] = value
+            end
+        end
+    end
+    return entry.data
 end
 
 -- A plugin can register several compact widgets. Legacy single-widget plugins
@@ -652,6 +674,12 @@ function KwaLite:RegisterAddon(config)
     if config.createSettings ~= nil and type(config.createSettings) ~= "function" then
         error("KwaLite:RegisterAddon createSettings must be a function when provided")
     end
+    if config.onLoad ~= nil and type(config.onLoad) ~= "function" then
+        error("KwaLite:RegisterAddon onLoad must be a function when provided")
+    end
+    if config.onLogin ~= nil and type(config.onLogin) ~= "function" then
+        error("KwaLite:RegisterAddon onLogin must be a function when provided")
+    end
     if addonsByID[config.id] then
         return addonsByID[config.id]
     end
@@ -706,6 +734,8 @@ function KwaLite:RegisterAddon(config)
         refresh = config.refresh,
         refreshMinimized = config.refreshMinimized,
         createSettings = config.createSettings,
+        onLoad = config.onLoad,
+        onLogin = config.onLogin,
         minimizedViews = minimizedViews,
         renderMinimizedOptions = config.renderMinimizedOptions,
     }
@@ -755,6 +785,18 @@ function KwaLite:RegisterAddon(config)
     if addon.id == activeID then
         if addon.page then addon.page:Show() end
         self:RefreshCurrent()
+    end
+
+    -- Late-registered plugins (e.g. gated on PLAYER_LOGIN) still receive
+    -- lifecycle hooks if login has already fired.
+    if loginFired then
+        if not loadedAddons[addon.id] then
+            loadedAddons[addon.id] = true
+            if addon.onLoad then pcall(addon.onLoad, addon) end
+        end
+        if addon.onLogin then pcall(addon.onLogin, addon) end
+        self:RefreshCurrent()
+        self:RefreshMinimized()
     end
 
     return addon
@@ -944,12 +986,42 @@ SlashCmdList["KWA"] = function()
     KwaLite:Toggle()
 end
 
--- Open the window automatically once per login/reload. PLAYER_ENTERING_WORLD
+-- Dispatch plugin lifecycle hooks once SavedVariables / login state are ready,
+-- and open the window automatically once per login/reload. PLAYER_ENTERING_WORLD
 -- also fires when zoning, so guard it to avoid reopening a closed window.
 local startupShown = false
 local startupFrame = CreateFrame("Frame")
+pcall(startupFrame.RegisterEvent, startupFrame, "ADDON_LOADED")
+pcall(startupFrame.RegisterEvent, startupFrame, "PLAYER_LOGIN")
 startupFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-startupFrame:SetScript("OnEvent", function()
+startupFrame:SetScript("OnEvent", function(_, event, arg1)
+    if event == "ADDON_LOADED" then
+        local addon = addonsByID[arg1]
+        if addon and not loadedAddons[arg1] then
+            loadedAddons[arg1] = true
+            if addon.onLoad then
+                pcall(addon.onLoad, addon)
+            end
+            if addon.id == activeID and addon.page and addon.page:IsShown() and addon.refresh then
+                pcall(addon.refresh, addon.page, addon)
+            end
+        end
+        return
+    end
+
+    if event == "PLAYER_LOGIN" then
+        startupFrame:UnregisterEvent("PLAYER_LOGIN")
+        loginFired = true
+        for _, addon in ipairs(addons) do
+            if addon.onLogin then
+                pcall(addon.onLogin, addon)
+            end
+        end
+        KwaLite:RefreshCurrent()
+        KwaLite:RefreshMinimized()
+        return
+    end
+
     if startupShown then return end
     startupShown = true
     KwaLite:Show()
