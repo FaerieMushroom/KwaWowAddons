@@ -49,6 +49,7 @@ local activeCount = 0
 local macroBody = ""
 local pendingUpdate = false
 local macrosReady = false
+local syncingMacros = false
 local createWarned = {}
 
 local Refresh
@@ -207,6 +208,7 @@ local function SyncMacros()
     end
     pendingUpdate = false
 
+    syncingMacros = true
     local markerIndex = FindMacroIndex(MARKER_MACRO)
     if not markerIndex then
         markerIndex = CreateMacroSafe(MARKER_MACRO, MARKER_BODY)
@@ -228,6 +230,7 @@ local function SyncMacros()
             pcall(EditMacro, targetIndex, TARGET_MACRO, nil, macroBody)
         end
     end
+    syncingMacros = false
 end
 
 local function RebuildMacroState()
@@ -565,20 +568,37 @@ local function CreatePanel(parent)
         RefreshMinimized()
     end)
 
-    RebuildMacroState()
-    Refresh()
+    if type(KwaBookmarkerDB) == "table" then
+        RebuildMacroState()
+        Refresh()
+    end
     return panel
 end
 
 -- Events -----------------------------------------------------------------------
 
 local eventFrame = CreateFrame("Frame")
-for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED" }) do
+for _, event in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UPDATE_MACROS", "PLAYER_REGEN_ENABLED" }) do
     pcall(eventFrame.RegisterEvent, eventFrame, event)
 end
 
-eventFrame:SetScript("OnEvent", function(_, event)
-    if event == "PLAYER_REGEN_ENABLED" then
+eventFrame:SetScript("OnEvent", function(_, event, arg1)
+    if event == "ADDON_LOADED" then
+        if arg1 ~= addonName then return end
+        eventFrame:UnregisterEvent("ADDON_LOADED")
+        EnsureDB()
+        RebuildMacroState()
+        if Refresh then Refresh() end
+        if RefreshMinimized then RefreshMinimized() end
+        return
+    elseif event == "UPDATE_MACROS" then
+        if syncingMacros then return end
+        macrosReady = true
+        RefreshMacroState()
+        if Refresh then Refresh() end
+        if RefreshMinimized then RefreshMinimized() end
+        return
+    elseif event == "PLAYER_REGEN_ENABLED" then
         if pendingUpdate then RefreshMacroState() end
         if Refresh then Refresh() end
         if RefreshMinimized then RefreshMinimized() end
