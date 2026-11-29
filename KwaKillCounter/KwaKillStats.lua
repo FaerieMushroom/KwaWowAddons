@@ -81,15 +81,15 @@ local function AuctionFor(itemID)
     return price
 end
 
-local function MobAuctionValue(npcID)
-    local data = MyKillCountTable and MyKillCountTable[npcID]
-    if not data or not data.items or not data.looted or data.looted == 0 then return 0 end
+local function MobVendorValue(npcID)
+    if KKK.GetMobVendorValue then return KKK.GetMobVendorValue(npcID) end
+    local data = MyKillCountTable and MyKillCountTable[tostring(npcID)]
+    return data and (data.avgLootValue or 0) or 0
+end
 
-    local total = 0
-    for itemID, dropCount in pairs(data.items) do
-        total = total + (AuctionFor(itemID) * dropCount)
-    end
-    return total / data.looted
+local function MobAuctionValue(npcID)
+    if KKK.GetMobAuctionValue then return KKK.GetMobAuctionValue(npcID) end
+    return 0
 end
 
 local function ItemInfoReady(itemID)
@@ -140,7 +140,7 @@ local function BuildRows(parsed)
                 local count = data.count or 0
                 if count > 0 then
                     local name = data.name or ("NPC " .. tostring(id))
-                    local vendor = data.avgLootValue or 0
+                    local vendor = MobVendorValue(id)
                     local auction = needAuction and MobAuctionValue(id) or 0
                     if PassesFilter(parsed, filtering, name, count, vendor, auction) then
                         totalKills = totalKills + count
@@ -179,15 +179,15 @@ local function BuildRows(parsed)
         money = true
         for id, data in pairs(table_) do
             if type(data) == "table" and (data.count or 0) >= MIN_KILLS
-                and (data.avgLootValue or 0) > 0 then
+                and MobVendorValue(id) > 0 then
                 local name = data.name or ("NPC " .. tostring(id))
                 local count = data.count or 0
-                local vendor = data.avgLootValue or 0
+                local vendor = MobVendorValue(id)
                 local auction = needAuction and MobAuctionValue(id) or 0
                 if PassesFilter(parsed, filtering, name, count, vendor, auction) then
                     list[#list + 1] = {
                         name = name,
-                        value = data.avgLootValue,
+                        value = MobVendorValue(id),
                         count = count,
                     }
                 end
@@ -231,7 +231,7 @@ local function BuildRows(parsed)
                 local data = candidate.data
                 local name = data.name or ("NPC " .. tostring(candidate.id))
                 local count = data.count or 0
-                local vendor = data.avgLootValue or 0
+                local vendor = MobVendorValue(candidate.id)
                 if PassesFilter(parsed, filtering, name, count, vendor, value) then
                     list[#list + 1] = {
                         name = name,

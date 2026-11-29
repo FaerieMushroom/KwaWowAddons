@@ -362,8 +362,8 @@ local function AddCoinDrop(npcID, amount)
     if entry then
         entry.coin = (entry.coin or 0) + amount
         entry.totalVendorValue = (entry.totalVendorValue or 0) + amount
-        if (entry.looted or 0) > 0 then
-            entry.avgLootValue = entry.totalVendorValue / entry.looted
+        if KKK.GetMobLooted(entry) > 0 then
+            entry.avgLootValue = entry.totalVendorValue / KKK.GetMobLooted(entry)
         end
     end
 
@@ -511,8 +511,8 @@ local function UpdateLootValue(isLootOpened)
                     processedGUIDs[key] = true
                     local itemValue = data.totalMoney - (data.coin or 0)
                     entry.totalVendorValue = (entry.totalVendorValue or 0) + itemValue
-                    if entry.looted and entry.looted > 0 then
-                        entry.avgLootValue = entry.totalVendorValue / entry.looted
+                    if KKK.GetMobLooted(entry) > 0 then
+                        entry.avgLootValue = entry.totalVendorValue / KKK.GetMobLooted(entry)
                     end
                 end
             end
@@ -621,21 +621,70 @@ function KKK.GetItemsAuctionValue(items)
     return totalValue
 end
 
--- Dynamic Auction Value Calculation (average per loot event, kept for the
--- existing /kwatopauction command).
-function GetDynamicAuctionValue(npcID)
-    local data = MyKillCountTable and MyKillCountTable[npcID]
-    if not data or not data.items or not data.looted or data.looted == 0 then return 0 end
+-- Count looted corpses once per kill. Looting and skinning the same corpse
+-- are two item sources for one kill, not two kills / loot samples.
+function KKK.GetMobLooted(data)
+    local kills = tonumber(data and data.count) or 0
+    local looted = tonumber(data and data.looted) or 0
 
-    local totalValue = 0
-    for itemID, dropCount in pairs(data.items) do
-        totalValue = totalValue + (KKK.GetAuctionPrice(itemID) * dropCount)
+    if kills > 0 and looted > kills then looted = kills end
+    if looted > 0 then return looted end
+    if kills > 0 then return kills end
+    return 1
+end
+
+local function SafeSellPrice(itemID)
+    local numericID = tonumber(itemID)
+    local ok, _, _, _, _, _, _, _, _, _, _, sellPrice = pcall(GetItemInfo, numericID or itemID)
+    if ok and type(sellPrice) == "number" then return sellPrice end
+    return 0
+end
+
+function KKK.GetMobVendorValue(npcID)
+    local data = MyKillCountTable and MyKillCountTable[tostring(npcID)]
+    if not data then return 0 end
+
+    local looted = KKK.GetMobLooted(data)
+    local total = tonumber(data.totalVendorValue)
+    if total == nil then
+        total = (tonumber(data.avgLootValue) or 0) * looted
+    end
+    return (total or 0) / looted
+end
+
+-- Average auction value per kill, using total item quantities and raw coin.
+-- `itemCounts` is KwaCore's total-quantity table; `items` is the legacy
+-- one-count-per-kill table. Prefer `itemCounts` when present. Match the loot
+-- tracker: when Auctionator has no price for an item, use its vendor price.
+function KKK.GetMobAuctionValue(npcID)
+    local data = MyKillCountTable and MyKillCountTable[tostring(npcID)]
+    if not data or not KKK.HasAuctionator() then return 0 end
+
+    local items = data.itemCounts or data.items or {}
+    local totalValue = tonumber(data.coin) or 0
+
+    for itemID, dropCount in pairs(items) do
+        local count = tonumber(dropCount) or 0
+        if count > 0 then
+            local price = KKK.GetAuctionPrice(itemID)
+            if price <= 0 then
+                price = SafeSellPrice(itemID)
+            end
+            totalValue = totalValue + (price * count)
+        end
     end
 
-    return totalValue / data.looted
+    return totalValue / KKK.GetMobLooted(data)
+end
+
+-- Dynamic Auction Value Calculation. Kept for /kwatopauction and WeakAura.
+function GetDynamicAuctionValue(npcID)
+    return KKK.GetMobAuctionValue(npcID)
 end
 
 KKK.GetDynamicAuctionValue = GetDynamicAuctionValue
+_G.GetDynamicAuctionValue = GetDynamicAuctionValue
+_G.GetMobVendorValue = KKK.GetMobVendorValue
 
 -- Full reset: wipes kills, loot, XP, values and all in-memory caches.
 function KKK.FullReset()
@@ -672,10 +721,11 @@ local function MigrateData()
                 end
             end
             data.avgLootValue = data.avgLootValue or 0
-            data.totalVendorValue = data.totalVendorValue or ((data.avgLootValue or 0) * (data.looted or 0))
+            data.totalVendorValue = data.totalVendorValue or ((data.avgLootValue or 0) * KKK.GetMobLooted(data))
             data.coin = data.coin or 0
             data.xp = data.xp or 0
             data.looted = data.looted or 0
+            data.avgLootValue = data.totalVendorValue / KKK.GetMobLooted(data)
         end
     end
 end
