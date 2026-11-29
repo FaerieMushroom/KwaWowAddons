@@ -51,7 +51,6 @@ local emptyLabel
 local menu
 local overlay
 local rowPool
-local auctionCache = {}
 local auctionLoadStarted
 local requestedItems = {}
 
@@ -70,16 +69,6 @@ for _, entry in ipairs(VIEWS) do
 end
 
 local FormatMoney = Util.FormatMoney
-
-local function AuctionFor(itemID)
-    local key = tostring(itemID)
-    local price = auctionCache[key]
-    if price == nil then
-        price = KKK.GetAuctionPrice and KKK.GetAuctionPrice(itemID) or 0
-        auctionCache[key] = price
-    end
-    return price
-end
 
 local function MobVendorValue(npcID)
     if KKK.GetMobVendorValue then return KKK.GetMobVendorValue(npcID) end
@@ -266,8 +255,6 @@ rowPool = Util.CreateRowPool(CreateRow)
 
 local function Refresh()
     if not panel then return end
-
-    auctionCache = {}
 
     local query = searchBox and searchBox:GetText() or ""
     local parsed = Util.ParseFilterQuery(query, FILTER_SPEC)
@@ -517,7 +504,6 @@ local refreshQueued = false
 
 itemEventFrame:SetScript("OnEvent", function(_, _, itemID)
     if panel and panel:IsShown() and currentView == "auction" then
-        auctionCache = {}
         refreshQueued = true
     end
 end)

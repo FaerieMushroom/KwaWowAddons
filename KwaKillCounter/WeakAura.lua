@@ -32,8 +32,9 @@ function()
     end
 
     -- 2. Average Vendor Value
-    if SHOW_AVG_VENDOR and data.avgLootValue and data.avgLootValue > 0 then
-        table.insert(lines, "Avg Vendor: " .. GetCoinTextureString(math.floor(data.avgLootValue)))
+    local vendor = (GetMobVendorValue and GetMobVendorValue(npcID)) or data.avgLootValue or 0
+    if SHOW_AVG_VENDOR and vendor > 0 then
+        table.insert(lines, "Avg Vendor: " .. GetCoinTextureString(math.floor(vendor)))
     end
 
     -- 3. Average Auction Value

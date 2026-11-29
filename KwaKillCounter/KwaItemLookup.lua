@@ -162,7 +162,8 @@ local function BuildItemIndex()
 
     for id, data in pairs(table_) do
         if type(data) == "table" and type(data.items) == "table" then
-            local samples = data.looted or data.count or 0
+            local samples = KKK.GetMobLooted and KKK.GetMobLooted(data)
+                or data.looted or data.count or 0
             for rawID, drops in pairs(data.items) do
                 local itemID = tonumber(rawID) or rawID
                 local entry = index[itemID]

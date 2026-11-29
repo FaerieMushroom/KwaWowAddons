@@ -33,7 +33,8 @@ local refreshElapsed = 0
 -- reads a selected quest, so queue bursts and share one at a time with a small
 -- delay instead of selecting/pushing several quests in the same frame.
 local shareQueue = {}
-local sharingQuest = false
+local shareScheduled = false
+local inFlightQuestID
 local QUEST_SHARE_DELAY = 0.3
 local PumpShareQueue
 
@@ -301,66 +302,65 @@ local function ShareQuest(questID)
     if not index then return false end
     if not IsQuestPushable(questID, index) then return false end
 
-    local ok = pcall(function()
-        -- QuestLogPushQuest shares the selected quest. Forever uses modern
-        -- quest-ID selection; Classic uses the selected log index. Some clients
-        -- also accept the log index directly.
-        if SelectQuestLogEntry then
-            pcall(SelectQuestLogEntry, index)
-        end
-        if C_QuestLog and C_QuestLog.SetSelectedQuest then
-            C_QuestLog.SetSelectedQuest(questID)
-        end
-        QuestLogPushQuest(index)
-    end)
+    -- QuestLogPushQuest shares the selected quest. Classic selects by log
+    -- index; the modern client can also select by quest ID. Try both, each
+    -- guarded separately so one failing selection cannot swallow the push.
+    if SelectQuestLogEntry then
+        pcall(SelectQuestLogEntry, index)
+    end
+    if C_QuestLog and C_QuestLog.SetSelectedQuest then
+        pcall(C_QuestLog.SetSelectedQuest, questID)
+    end
 
+    local ok = pcall(QuestLogPushQuest, index)
     return ok and true or false
 end
 
-local function ScheduleNextShare()
-    sharingQuest = false
+local function ScheduleSharePump()
+    if shareScheduled then return end
+    shareScheduled = true
     if C_Timer and C_Timer.After then
-        C_Timer.After(QUEST_SHARE_DELAY, PumpShareQueue)
+        C_Timer.After(QUEST_SHARE_DELAY, function()
+            shareScheduled = false
+            PumpShareQueue()
+        end)
     else
+        shareScheduled = false
         PumpShareQueue()
     end
 end
 
 PumpShareQueue = function()
-    if sharingQuest then return end
-    if InCombatLockdown and InCombatLockdown() then return end
+    inFlightQuestID = nil
     if #shareQueue == 0 then return end
+    if InCombatLockdown and InCombatLockdown() then return end
 
     -- Do not retain quests accepted while solo, in a battleground, or on a
     -- client without quest sharing. Shareable quests are only shared once.
-    if not CanShareQuest(shareQueue[1]) then
+    while #shareQueue > 0 and not CanShareQuest(shareQueue[1]) do
         table.remove(shareQueue, 1)
-        ScheduleNextShare()
-        return
     end
+    if #shareQueue == 0 then return end
 
     local questID = table.remove(shareQueue, 1)
-    sharingQuest = true
+    inFlightQuestID = questID
     ShareQuest(questID)
-    ScheduleNextShare()
+    ScheduleSharePump()
 end
 
 local function QueueShare(questID)
     if not questID then return end
 
-    -- QUEST_ACCEPTED can fire several times in one frame. Avoid duplicates
-    -- while still allowing the same quest ID again later if re-accepted.
+    -- QUEST_ACCEPTED can fire more than once for the same quest. Ignore
+    -- duplicates that are queued or currently being shared, while still
+    -- allowing the same quest ID again later if it is re-accepted.
+    if inFlightQuestID == questID then return end
     for index = #shareQueue, 1, -1 do
         if shareQueue[index] == questID then return end
     end
 
     shareQueue[#shareQueue + 1] = questID
-
-    if C_Timer and C_Timer.After then
-        C_Timer.After(QUEST_SHARE_DELAY, PumpShareQueue)
-    else
-        PumpShareQueue()
-    end
+    ScheduleSharePump()
 end
 
 local function UpdateQuestSharing()
@@ -372,7 +372,7 @@ local function UpdateQuestSharing()
         questFrame:UnregisterEvent("QUEST_ACCEPTED")
         questFrame:UnregisterEvent("PLAYER_REGEN_ENABLED")
         shareQueue = {}
-        sharingQuest = false
+        inFlightQuestID = nil
     end
 end
 

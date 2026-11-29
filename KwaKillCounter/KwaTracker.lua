@@ -286,6 +286,12 @@ local function ShowMobTooltip(entryWidget)
     end
     tooltip:AddLine(" ")
     local looted = row.looted or 0
+    -- Looting and skinning the same corpse can register as two loot windows.
+    -- Never count more loot samples than kills for the average.
+    local killCount = sessionView and (row.sessionKills or 0) or (row.totalKills or 0)
+    if killCount > 0 and looted > killCount then
+        looted = killCount
+    end
     local coin = row.coin or 0
     local vendor = row.vendor or 0
     local auction = SumAuction(row.items) + coin
@@ -555,7 +561,7 @@ local function BuildOverallSource()
                 seq = sessionEntry and sessionEntry.seq or 0,
                 sessionKills = sessionEntry and sessionEntry.kills or 0,
                 totalKills = data.count or 0,
-                looted = data.looted or 0,
+                looted = KKK.GetMobLooted and KKK.GetMobLooted(data) or data.looted or 0,
                 items = data.itemCounts or data.items or {},
                 vendor = data.totalVendorValue or 0,
                 coin = data.coin or 0,

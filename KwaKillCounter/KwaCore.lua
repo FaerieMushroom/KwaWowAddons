@@ -875,7 +875,8 @@ local function AddDropLines(tooltip, link)
             for item, dropCount in pairs(data.items) do
                 if tostring(item) == itemID then
                     local rate = 0
-                    local totalSamples = data.looted or data.count or 0
+                    local totalSamples = KKK.GetMobLooted and KKK.GetMobLooted(data)
+                        or data.looted or data.count or 0
                     if totalSamples > 0 then
                         rate = (dropCount / totalSamples) * 100
                     end

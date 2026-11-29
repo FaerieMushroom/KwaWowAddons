@@ -106,7 +106,8 @@ function KKK.FindItemSource(msg)
 
                 if match then
                     local rate = 0
-                    local totalSamples = data.looted or data.count or 0
+                    local totalSamples = KKK.GetMobLooted and KKK.GetMobLooted(data)
+                        or data.looted or data.count or 0
                     if totalSamples > 0 then
                         rate = (dropCount / totalSamples) * 100
                     end
@@ -133,8 +134,11 @@ end
 function KKK.ShowTopVendor()
     local tempTable = {}
     for id, data in pairs(MyKillCountTable) do
-        if type(data) == "table" and (data.count or 0) >= 10 and data.avgLootValue and data.avgLootValue > 0 then
-            table.insert(tempTable, {name = data.name, value = data.avgLootValue})
+        if type(data) == "table" and (data.count or 0) >= 10 then
+            local value = KKK.GetMobVendorValue and KKK.GetMobVendorValue(id) or (data.avgLootValue or 0)
+            if value > 0 then
+                table.insert(tempTable, {name = data.name, value = value})
+            end
         end
     end
 
@@ -201,6 +205,7 @@ function KKK.PurgeData()
         if type(data) == "table" then
             data.looted = 0
             data.items = {}
+            data.itemCounts = {}
             data.avgLootValue = 0
             data.totalVendorValue = 0
             data.coin = 0

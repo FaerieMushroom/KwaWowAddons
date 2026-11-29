@@ -33,12 +33,18 @@ local addonName, KU = ...
 -- .EnchantSpellsToItemData (this client) when available; otherwise enchanting
 -- recipes are unknown.
 --
--- Highlight: in "vendor" or "auction" mode, profitable recipes' names are
--- tinted gold in the recipe list. Blizzard colors recipe names itself (e.g. by
--- skill-up difficulty) in Init / OnLeave, then we run; we tint profitable rows
--- gold and restore Blizzard's original name color otherwise. Hooks
--- ProfessionsRecipeListRecipeMixin.Init / OnLeave (+ per-row fallback). We do
--- NOT touch the recipe list's data provider / scroll box at all.
+-- Highlight: in "vendor" or "auction" mode, recipe names are tinted on a
+-- profit gradient. Zero profit is white. The positive endpoint is the most
+-- profitable recipe currently listed (bright green) and the negative endpoint
+-- the least profitable one (bright red), so the best and worst visible crafts
+-- always stand out. Each endpoint is clamped at 5g, so a list whose best craft
+-- is worth more than 5g still reaches full green at 5g. Unknown recipes keep
+-- Blizzard's own name color. Blizzard colors recipe names itself
+-- (e.g. by skill-up difficulty) in Init / OnLeave, then we run; we tint known
+-- rows and restore Blizzard's original name color otherwise. Hooks
+-- ProfessionsRecipeListRecipeMixin.Init / OnLeave (+ per-row fallback). We never
+-- modify the recipe list's data provider / scroll box; we only read the provider
+-- to find the displayed profit range.
 --
 -- UI: a "Kwa Profit" button on ProfessionsFrame.CraftingPage.RecipeList cycles
 -- None -> Vendor profit -> Auction profit -> None. Session-local; not
@@ -69,7 +75,10 @@ local pairs = pairs
 local setmetatable = setmetatable
 
 local PROFIT_THRESHOLD = 0 -- profit strictly greater than this counts as profitable
-local PROFITABLE_COLOR = { r = 1, g = 0.82, b = 0 } -- gold
+local PROFIT_SCALE_MAX = 5 * 10000 -- clamp the color gradient at 5g profit / loss
+local WHITE = { r = 1, g = 1, b = 1 }
+local PROFIT_COLOR = { r = 0, g = 1, b = 0 } -- bright green at max profit
+local LOSS_COLOR = { r = 1, g = 0, b = 0 } -- red at max loss
 
 local MODES = { "none", "vendor", "auction" }
 local MODE_LABEL = {
@@ -345,21 +354,53 @@ end
 -- Profitability cache, invalidated on events ----------------------------------
 
 local profitCache = {}
+local UNKNOWN_PROFIT = false -- sentinel; a cached number (including 0) is a real profit
 
-local function IsProfitable(recipeID, kind)
-    if not recipeID or kind == "none" or not kind then
-        return false
+local function GetProfit(recipeID, kind)
+    if not recipeID or not kind or kind == "none" then
+        return nil
     end
     local key = tostring(recipeID) .. ":" .. kind
     local cached = profitCache[key]
     if cached ~= nil then
-        return cached
+        return cached == UNKNOWN_PROFIT and nil or cached
     end
     local profit = CraftProfit(recipeID, kind)
-    local profitable = profit ~= nil and profit > PROFIT_THRESHOLD
-    profitCache[key] = profitable
-    return profitable
+    if profit == nil then
+        profitCache[key] = UNKNOWN_PROFIT
+        return nil
+    end
+    profitCache[key] = profit
+    return profit
 end
+
+local function IsProfitable(recipeID, kind)
+    local profit = GetProfit(recipeID, kind)
+    return profit ~= nil and profit > PROFIT_THRESHOLD
+end
+
+-- White at zero, blending toward bright green for profit and red for loss.
+-- `posMax` / `negMax` are the displayed extremes; when omitted the scale falls
+-- back to the 5g clamp. The most profitable listed craft is always full green
+-- and the least profitable full red, unless the extreme exceeds 5g (then 5g is
+-- the endpoint so huge outliers don't wash out the rest of the list).
+local function ProfitColor(profit, posMax, negMax)
+    local span = profit >= 0 and (posMax or PROFIT_SCALE_MAX)
+        or (negMax or PROFIT_SCALE_MAX)
+    if not span or span <= 0 then
+        span = PROFIT_SCALE_MAX
+    elseif span > PROFIT_SCALE_MAX then
+        span = PROFIT_SCALE_MAX
+    end
+    local t = math.min(math.abs(profit) / span, 1)
+    local target = profit >= 0 and PROFIT_COLOR or LOSS_COLOR
+    return WHITE.r + (target.r - WHITE.r) * t,
+        WHITE.g + (target.g - WHITE.g) * t,
+        WHITE.b + (target.b - WHITE.b) * t
+end
+
+-- Endpoints for the list currently being painted, filled by UpdateScale.
+local scalePos, scaleNeg = PROFIT_SCALE_MAX, PROFIT_SCALE_MAX
 
 local function Invalidate()
     profitCache = {}
@@ -398,6 +439,85 @@ local function RowRecipeID(row)
     return info and info.recipeID
 end
 
+-- Profit range of the recipes currently listed ----------------------------------
+
+local function NodeChildren(node)
+    if not (node and node.GetNodes) then
+        return nil
+    end
+    local ok, children = pcall(node.GetNodes, node)
+    if ok and type(children) == "table" then
+        return children
+    end
+    return nil
+end
+
+-- Walk the list's data provider (read-only) for the most positive / negative
+-- profit among the listed recipes. Returns nil when the provider can't be read.
+local function ProviderProfitRange(box)
+    local provider = box and box.GetDataProvider and box:GetDataProvider()
+    if not (provider and provider.GetRootNode) then
+        return nil
+    end
+    local ok, root = pcall(provider.GetRootNode, provider)
+    if not ok or not root then
+        return nil
+    end
+    local found, pos, neg = false, 0, 0
+    local function walk(node)
+        local data = NodeData(node)
+        local info = data and data.recipeInfo
+        local id = info and info.recipeID
+        if id then
+            found = true
+            local profit = GetProfit(id, mode)
+            if profit then
+                if profit > pos then
+                    pos = profit
+                end
+                if profit < neg then
+                    neg = profit
+                end
+            end
+        end
+        for _, child in ipairs(NodeChildren(node) or {}) do
+            walk(child)
+        end
+    end
+    for _, top in ipairs(NodeChildren(root) or {}) do
+        walk(top)
+    end
+    if found then
+        return pos, neg
+    end
+    return nil
+end
+
+-- Update the gradient endpoints: best listed craft (capped at 5g) at full
+-- green, worst at full red. Falls back to the realized rows when the provider
+-- isn't readable.
+local function UpdateScale(box)
+    local pos, neg = ProviderProfitRange(box)
+    if not pos then
+        pos, neg = 0, 0
+        if box and box.ForEachFrame then
+            box:ForEachFrame(function(row)
+                local profit = GetProfit(RowRecipeID(row), mode)
+                if profit then
+                    if profit > pos then
+                        pos = profit
+                    end
+                    if profit < neg then
+                        neg = profit
+                    end
+                end
+            end)
+        end
+    end
+    scalePos = pos > 0 and math.min(pos, PROFIT_SCALE_MAX) or PROFIT_SCALE_MAX
+    scaleNeg = neg < 0 and math.min(-neg, PROFIT_SCALE_MAX) or PROFIT_SCALE_MAX
+end
+
 -- Highlight -------------------------------------------------------------------
 
 local tinted = setmetatable({}, { __mode = "k" })
@@ -424,7 +544,8 @@ local function Paint(row)
     if not row or not row.Label then
         return
     end
-    if mode ~= "none" and IsProfitable(RowRecipeID(row), mode) then
+    local profit = mode ~= "none" and GetProfit(RowRecipeID(row), mode) or nil
+    if profit ~= nil then
         if not tinted[row] then
             local label = row.Label
             if label.GetVertexColor then
@@ -433,16 +554,32 @@ local function Paint(row)
             end
             tinted[row] = true
         end
-        SetLabelColor(row, PROFITABLE_COLOR.r, PROFITABLE_COLOR.g, PROFITABLE_COLOR.b)
+        SetLabelColor(row, ProfitColor(profit, scalePos, scaleNeg))
     elseif tinted[row] then
         tinted[row] = nil
         RestoreLabel(row)
     end
 end
 
+-- Called after Blizzard's Init / OnLeave has just set the row's own color.
+-- Forget the cached color first: a recycled row may still carry the color of
+-- the recipe it showed before, and restoring that would overwrite the fresh
+-- color Blizzard just applied.
+local function RepaintRow(row)
+    tinted[row] = nil
+    originalColor[row] = nil
+    Paint(row)
+end
+
 local function RepaintAll(box)
     box = box or ScrollBox()
-    if box and box.ForEachFrame then
+    if not box then
+        return
+    end
+    if mode ~= "none" then
+        UpdateScale(box)
+    end
+    if box.ForEachFrame then
         box:ForEachFrame(function(row) Paint(row) end)
     end
 end
@@ -465,10 +602,10 @@ local function HookRow(row, mixin)
     end
     rowHooked[row] = true
     if row.Init and (not mixin or row.Init ~= mixin.Init) then
-        hooksecurefunc(row, "Init", function(self) Paint(self) end)
+        hooksecurefunc(row, "Init", function(self) RepaintRow(self) end)
     end
     if row.OnLeave and (not mixin or row.OnLeave ~= mixin.OnLeave) then
-        hooksecurefunc(row, "OnLeave", function(self) Paint(self) end)
+        hooksecurefunc(row, "OnLeave", function(self) RepaintRow(self) end)
     end
 end
 
@@ -477,10 +614,10 @@ local function HookRows(box)
     if mixin and not mixinHooked then
         mixinHooked = true
         if mixin.Init then
-            hooksecurefunc(mixin, "Init", function(self) Paint(self) end)
+            hooksecurefunc(mixin, "Init", function(self) RepaintRow(self) end)
         end
         if mixin.OnLeave then
-            hooksecurefunc(mixin, "OnLeave", function(self) Paint(self) end)
+            hooksecurefunc(mixin, "OnLeave", function(self) RepaintRow(self) end)
         end
     end
     if box and box.ForEachFrame then
@@ -691,7 +828,9 @@ KU.KwaProfitableCrafts = {
     VendorProfit = VendorProfit,
     AuctionProfit = AuctionProfit,
     CraftProfit = CraftProfit,
+    GetProfit = GetProfit,
     IsProfitable = IsProfitable,
+    ProfitColor = ProfitColor,
     ReagentCost = ReagentCost,
     GetOutputItemID = GetOutputItemID,
     GetSellPrice = GetSellPrice,
