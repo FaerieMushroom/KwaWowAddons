@@ -46,7 +46,7 @@ local addonName, KU = ...
 -- modify the recipe list's data provider / scroll box; we only read the provider
 -- to find the displayed profit range.
 --
--- UI: a "Kwa Profit" button on ProfessionsFrame.CraftingPage.RecipeList cycles
+-- UI: a "Highlight" button on ProfessionsFrame.CraftingPage.RecipeList cycles
 -- None -> Vendor profit -> Auction profit -> None. Session-local; not
 -- persisted. /kwaprofit prints a profit breakdown for the selected recipe.
 --
@@ -82,9 +82,9 @@ local LOSS_COLOR = { r = 1, g = 0, b = 0 } -- red at max loss
 
 local MODES = { "none", "vendor", "auction" }
 local MODE_LABEL = {
-    none = "Kwa Profit: none",
-    vendor = "Kwa Profit: vendor profit",
-    auction = "Kwa Profit: auction profit",
+    none = "Highlight: None",
+    vendor = "Highlight: Vendor",
+    auction = "Highlight: Auction",
 }
 
 local mode = "none" -- "none" | "vendor" | "auction"
@@ -638,6 +638,59 @@ end
 
 -- UI button -------------------------------------------------------------------
 
+-- One font for normal/hover/disabled so the label never grows on mouseover and
+-- never gets squeezed; keep it clear of the right-edge arrow/cap.
+local BUTTON_FONT = "GameFontNormalSmall"
+local BUTTON_RIGHT_PAD = 24 -- space for the template's right cap / arrow
+
+local function HideArrow(b)
+    local names = { "Arrow", "DropDownArrow", "ArrowButton", "RightArrow", "DownArrow", "ArrowDown" }
+    for _, name in ipairs(names) do
+        local part = b[name]
+        if part and part.Hide then
+            part:Hide()
+        end
+    end
+    if b.GetRegions then
+        for _, region in ipairs({ b:GetRegions() }) do
+            local n = region.GetName and region:GetName()
+            if n and n:lower():find("arrow", 1, true) and region.Hide then
+                region:Hide()
+            end
+        end
+    end
+    if b.GetChildren then
+        for _, child in ipairs({ b:GetChildren() }) do
+            local n = child.GetName and child:GetName()
+            if n and n:lower():find("arrow", 1, true) and child.Hide then
+                child:Hide()
+            end
+        end
+    end
+end
+
+local function SetButtonFont(b)
+    if b.SetNormalFontObject then
+        b:SetNormalFontObject(BUTTON_FONT)
+    end
+    if b.SetHighlightFontObject then
+        b:SetHighlightFontObject(BUTTON_FONT)
+    end
+    if b.SetDisabledFontObject then
+        b:SetDisabledFontObject(BUTTON_FONT)
+    end
+end
+
+local function FitButton(b)
+    b:SetText(MODE_LABEL[mode])
+    local label = b.GetFontString and b:GetFontString()
+    local textWidth = label and label.GetStringWidth and label:GetStringWidth() or 80
+    b:SetWidth(math.max(120, math.ceil(textWidth) + 16 + BUTTON_RIGHT_PAD))
+    if b.SetTextInsets then
+        pcall(b.SetTextInsets, b, 8, BUTTON_RIGHT_PAD, 0, 0)
+    end
+end
+
 CreateButton = function(list)
     if button or not list then
         return
@@ -649,18 +702,21 @@ CreateButton = function(list)
         frame = CreateFrame("Button", "KwaProfitableCraftsToggle", list)
     end
     button = frame
-    button:SetSize(140, 20)
+    button:SetHeight(22)
     button:SetPoint("BOTTOMRIGHT", list, "BOTTOMRIGHT", -4, 4)
-    button:SetText(MODE_LABEL[mode])
-    if button.SetNormalFontObject then
-        button:SetNormalFontObject("GameFontNormalSmall")
+    if list.GetFrameLevel then
+        button:SetFrameLevel((list:GetFrameLevel() or 0) + 30)
     end
+    SetButtonFont(button)
+    HideArrow(button)
+    FitButton(button)
     button:SetScript("OnClick", function() CycleMode() end)
 end
 
 local function UpdateButton()
     if button then
-        button:SetText(MODE_LABEL[mode])
+        SetButtonFont(button)
+        FitButton(button)
     end
 end
 
