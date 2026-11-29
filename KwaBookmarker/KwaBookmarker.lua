@@ -24,12 +24,27 @@ local MACRO_ICON = "Ability_Hunter_Pet_Wolf"
 local MARKER_MACRO = "KwaMarker"
 local TARGET_MACRO = "KwaTarget"
 local MARKER_BODY = "/run KwaBookmarker:AddTarget()"
+local MARK_BUTTON_NAME = "KwaBookmarkerMarkButton"
 
--- /tm !7 sets the cross/X raid marker on the current target. The dead fallback
--- returns to the previous target when /targetexact matched a corpse.
-local TARGET_SUFFIX = "\n/tm !7\n/targetlasttarget [dead]"
+-- On WoW Forever, /tm is an ordinary (tainted) slash command and SetRaidTarget
+-- refuses tainted code. /click on a SecureActionButtonTemplate with
+-- type="raidtarget" runs untainted and always sets the X marker (7) without
+-- toggling it off. The dead fallback returns to the previous target when
+-- /targetexact matched a corpse.
+local TARGET_SUFFIX = "\n/click [@target,exists,nodead] " .. MARK_BUTTON_NAME .. "\n/targetlasttarget [dead]"
 local MAX_MACRO_LENGTH = 255
 local TARGET_BUDGET = MAX_MACRO_LENGTH - #TARGET_SUFFIX
+
+local markButton = CreateFrame("Button", MARK_BUTTON_NAME, UIParent, "SecureActionButtonTemplate")
+if markButton then
+    markButton:SetSize(1, 1)
+    markButton:SetAttribute("useOnKeyDown", false)
+    markButton:SetAttribute("type", "raidtarget")
+    markButton:SetAttribute("unit", "target")
+    markButton:SetAttribute("action", "set")
+    markButton:SetAttribute("marker", 7)
+    markButton:Hide()
+end
 
 local ROW_HEIGHT = 24
 
