@@ -131,8 +131,9 @@ local function HandleRecipeClick(recipeID, itemID)
         itemID = crafts.GetOutputItemID(recipeID)
     end
     if itemID then
-        OpenAuctionSearch(itemID)
+        return OpenAuctionSearch(itemID)
     end
+    return false
 end
 
 local function ApplyFeatureSettings()

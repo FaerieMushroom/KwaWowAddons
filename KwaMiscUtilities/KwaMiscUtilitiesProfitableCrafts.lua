@@ -574,10 +574,26 @@ local mixinHooked = false
 
 local lastClickKey
 local lastClickAt = 0
+local MAX_CLICK_RETRIES = 3
+local CLICK_RETRY_DELAY = 0.15
 
-local function RecipeRowClicked(row, recipeID)
+local RecipeRowClicked
+
+local function ScheduleRecipeRetry(row, recipeID, attempt, delay)
+    if attempt >= MAX_CLICK_RETRIES or not (C_Timer and C_Timer.After) then
+        return
+    end
+    C_Timer.After(delay, function()
+        RecipeRowClicked(row, recipeID, attempt + 1)
+    end)
+end
+
+function RecipeRowClicked(row, recipeID, attempt)
+    attempt = attempt or 1
     recipeID = recipeID or RowRecipeID(row)
     if not recipeID then
+        -- A recycled row can be clicked just before Blizzard restores its data.
+        ScheduleRecipeRetry(row, nil, attempt, CLICK_RETRY_DELAY)
         return
     end
     local module = MU.ProfitableCrafts
@@ -597,7 +613,14 @@ local function RecipeRowClicked(row, recipeID)
     lastClickKey = key
     lastClickAt = now
 
-    pcall(handler, recipeID, itemID)
+    local ok, opened = pcall(handler, recipeID, itemID)
+
+    if not itemID or not ok or not opened then
+        -- The first click can arrive before the selected recipe's schematic,
+        -- output item, cached item data, or Auctionator index is ready. Retry
+        -- the same recipe instead of requiring a second click.
+        ScheduleRecipeRetry(row, recipeID, attempt, CLICK_RETRY_DELAY)
+    end
 end
 
 -- Run after Blizzard has finished its own OnClick. Opening KwaLite from inside
@@ -605,13 +628,10 @@ end
 -- before its crafting transaction has been rebuilt.
 local function QueueRecipeRowClicked(row)
     local recipeID = RowRecipeID(row)
-    if not recipeID then
-        return
-    end
     if C_Timer and C_Timer.After then
-        C_Timer.After(0.05, function() RecipeRowClicked(row, recipeID) end)
+        C_Timer.After(0.05, function() RecipeRowClicked(row, recipeID, 1) end)
     else
-        RecipeRowClicked(row, recipeID)
+        RecipeRowClicked(row, recipeID, 1)
     end
 end
 
