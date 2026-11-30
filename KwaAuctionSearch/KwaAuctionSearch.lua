@@ -1062,7 +1062,42 @@ pcall(Auctionator.API.v1.RegisterForDBUpdate, "KwaAuctionSearch", function()
     end
 end)
 
-KwaLite:RegisterAddon({
+-- Open a specific item from another addon (for example a profession recipe
+-- click). Shows the item's detail page when Auctionator has price data for it;
+-- otherwise opens a normal name search so the plugin is still useful.
+local function OpenItem(itemID)
+    itemID = tonumber(itemID)
+    if not itemID or itemID <= 0 or not panel then
+        return false
+    end
+
+    if indexDirty then BuildIndex() end
+    if not itemKey[itemID] and not itemMeta[itemID] then
+        FetchItemMeta(itemID)
+        RequestItemData(itemID)
+    end
+
+    if itemKey[itemID] then
+        ShowDetail(itemID)
+        return true
+    end
+
+    local meta = itemMeta[itemID] or FetchItemMeta(itemID)
+    detailMode = false
+    selectedItemID = nil
+    if detailFrame then detailFrame:Hide() end
+    if searchFrame then searchFrame:Show() end
+    if statusLabel then statusLabel:Show() end
+    if scroll then scroll:Show() end
+    if searchBox and meta and meta.name then
+        searchBox:SetText(meta.name)
+    end
+    if updatePlaceholder then updatePlaceholder() end
+    RunSearch()
+    return false
+end
+
+local addon = KwaLite:RegisterAddon({
     id = "KwaAuctionSearch",
     name = "Auction Search",
     icon = "Interface\\Icons\\INV_Misc_Coin_01",
@@ -1080,3 +1115,5 @@ KwaLite:RegisterAddon({
         end
     end,
 })
+
+addon.OpenItem = OpenItem

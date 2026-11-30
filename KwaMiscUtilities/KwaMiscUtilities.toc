@@ -1,7 +1,10 @@
 ## Interface: 16001
 ## Title: KwaMiscUtilities (WoW Forever)
-## Notes: Miscellaneous utilities plugin for KwaLite.
+## Notes: KwaLite plugin with time-to-level, quest sharing, and profession profit tools.
 ## Dependencies: KwaLite
+## OptionalDeps: Auctionator, KwaAuctionSearch
 ## SavedVariables: KwaMiscUtilitiesDB
 
+KwaMiscUtilitiesVendorProfit.lua
+KwaMiscUtilitiesProfitableCrafts.lua
 KwaMiscUtilities.lua

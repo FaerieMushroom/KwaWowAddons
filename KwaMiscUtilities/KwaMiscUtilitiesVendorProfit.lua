@@ -1,17 +1,14 @@
-local addonName, KU = ...
+local addonName, MU = ...
 
--- Adds a "Vendor Profit" line underneath Auctionator's crafting profit line on
--- the modern Professions crafting page.
---
--- Auctionator calculates: auction value of the crafted item - cost of reagents.
--- This does the same, but uses the item's vendor sell price for the output.
--- Reagent costs come from Auctionator's existing price calculation, which uses
--- vendor buy prices when known and falls back to auction prices.
+-- Adds a "Vendor Profit" line below Auctionator's crafting profit line. It uses
+-- the crafted item's vendor sell price as the output value and Auctionator's
+-- reagent cost calculation. Auctionator is optional: without it (or without its
+-- crafting info frame) this module simply stays hidden.
 
-local GetItemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
 local GetMoneyString = GetMoneyString
 local GetCoinTextureString = GetCoinTextureString
 
+local enabled = false
 local vendorFrame
 local hooked = false
 local hookedInitialize = false
@@ -51,21 +48,53 @@ local function ColorText(text, positive)
     return text
 end
 
+-- C_Item.GetItemInfo / GetItemInfo return many values or one table depending on
+-- the client build; normalize before reading the link or sell price.
+local function ItemInfo(item)
+    local fn = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if not fn or item == nil then
+        return nil
+    end
+    local ok, a, b, c, d, e, f, g, h, i, j, k = pcall(fn, item)
+    if not ok then
+        return nil
+    end
+    if type(a) == "table" then
+        return a
+    end
+    return {
+        name = a, link = b, quality = c, itemLevel = d, requiredLevel = e,
+        class = f, subclass = g, maxStack = h, equipLoc = i, texture = j,
+        sellPrice = k,
+    }
+end
+
 local function GetItemSellPrice(itemLinkOrID)
-    local itemInfo = {GetItemInfo(itemLinkOrID)}
-    return itemInfo[11]
+    local info = ItemInfo(itemLinkOrID)
+    local price = info and info.sellPrice
+    if type(price) == "number" and price > 0 then
+        return price
+    end
+    return nil
 end
 
 local function GetEnchantOutputLink(recipeID)
     local enchantItems = Auctionator
         and Auctionator.CraftingInfo
-        and Auctionator.CraftingInfo.EnchantSpellsToItems
-    local itemIDs = enchantItems and enchantItems[recipeID]
-    if not itemIDs or not itemIDs[1] then
+        and (Auctionator.CraftingInfo.EnchantSpellsToItems
+            or Auctionator.CraftingInfo.EnchantSpellsToItemData)
+    local entry = enchantItems and enchantItems[recipeID]
+    local itemID
+    if type(entry) == "number" then
+        itemID = entry
+    elseif type(entry) == "table" then
+        itemID = tonumber(entry.itemID or entry[1])
+    end
+    if not itemID then
         return nil
     end
-    local _, link = GetItemInfo(itemIDs[1])
-    return link
+    local info = ItemInfo(itemID)
+    return info and info.link
 end
 
 local function GetOutputLink(schematicForm, recipeInfo)
@@ -145,7 +174,7 @@ local function GetCraftCost(schematicForm, recipeInfo)
 end
 
 local function Update(frame)
-    if not frame or not vendorFrame or not vendorFrame.text then
+    if not enabled or not frame or not vendorFrame or not vendorFrame.text then
         return
     end
 
@@ -172,7 +201,10 @@ local function Update(frame)
         end
 
         local quantity = (recipeSchematic and recipeSchematic.quantityMin) or 1
-        local cost = GetCraftCost(schematicForm, recipeInfo) or 0
+        local cost = GetCraftCost(schematicForm, recipeInfo)
+        if cost == nil then
+            return nil -- no reliable reagent cost; do not show a guessed profit
+        end
         local profit = sellPrice * quantity - cost
 
         local price
@@ -216,7 +248,7 @@ local function CreateVendorFrame(auctionatorFrame)
 end
 
 local function Attach(auctionatorFrame)
-    if not auctionatorFrame then
+    if not enabled or not auctionatorFrame then
         return
     end
     CreateVendorFrame(auctionatorFrame)
@@ -263,10 +295,30 @@ local function HookInitialize()
     end
 end
 
+local function Hide()
+    if vendorFrame then
+        vendorFrame.text:SetText("")
+        vendorFrame:Hide()
+    end
+end
+
 local function Refresh()
+    if not enabled then
+        Hide()
+        return
+    end
     TryHookAuctionator()
     HookInitialize()
     Attach(GetAuctionatorFrame())
+end
+
+local function SetEnabled(state)
+    state = state and true or false
+    if enabled == state then
+        return
+    end
+    enabled = state
+    Refresh()
 end
 
 local eventFrame = CreateFrame("Frame")
@@ -276,7 +328,7 @@ eventFrame:RegisterEvent("TRADE_SKILL_SHOW")
 eventFrame:RegisterEvent("MERCHANT_SHOW")
 eventFrame:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
 
-eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
+eventFrame:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" then
         if arg1 == "Auctionator" then
             Refresh()
@@ -298,5 +350,11 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         end
     end
 end)
+
+MU.VendorProfit = {
+    SetEnabled = SetEnabled,
+    IsEnabled = function() return enabled end,
+    Refresh = Refresh,
+}
 
 Refresh()

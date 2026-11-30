@@ -17,6 +17,7 @@ This addon is optional: it only registers itself when **Auctionator** is install
   - **Avg** — Auctionator's mean price when available.
 - Hover an item for its full tooltip.
 - Click an item to open its **price history** page: a chart of the stored daily low/max prices, plus **Recent**, **Avg**, **Low**, and **High** values. Hover the chart to see each date's low and max at its vertex; use the `<` button to return to the results.
+- Other Kwa plugins can open a specific item with `addon.OpenItem(itemID)` (for example Misc Utilities' **Open crafts in Auction Search** checkbox); it opens the price-history page when Auctionator has data for that item.
 - Shift-click a row to insert the item link into chat.
 - Results update once Auctionator finishes a new scan.
 - No minimized-bar display; the search panel is only available in the expanded window.

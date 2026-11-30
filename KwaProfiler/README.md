@@ -30,7 +30,7 @@ The page repolls every **5 seconds**.
 - WoW has no per-addon CPU counter. This instruments Kwa callbacks and frame
   scripts, so it reports **Lua time**, not total frame time. Engine and render
   work is not included, and shared code that does not belong to a plugin
-  (for example `KwaUtils`) is not attributed.
+  (for example `KwaLite.Util`) is not attributed.
 - Hidden plugin pages do not run their `OnUpdate` or `refresh`, so a plugin only
   accumulates meaningful numbers while you actually use it. Global event frames
   (XP ticker, auction resolver, item-load handlers) are measured continuously.

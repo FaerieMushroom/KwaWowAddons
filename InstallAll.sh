@@ -7,10 +7,9 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Install dependencies first, then the addons that use them.
 ADDONS=(
     "KwaLite"
-    "KwaUtils"
     "KwaKillCounter"
-    "KwaMiscUtilities"
     "KwaAuctionSearch"
+    "KwaMiscUtilities"
     "KwaPetSkills"
     "KwaUnitLabeler"
     "KwaProfiler"

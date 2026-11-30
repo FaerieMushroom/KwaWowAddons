@@ -16,6 +16,9 @@ local panel
 local settingsPanel
 local timeToLevelCheckbox
 local autoShareCheckbox
+local vendorProfitCheckbox
+local highlightCraftsCheckbox
+local openCraftsCheckbox
 local miniFrame
 local miniLabel
 local questFrame
@@ -86,7 +89,63 @@ local function EnsureDB()
     if type(KwaMiscUtilitiesDB.autoShareQuests) ~= "boolean" then
         KwaMiscUtilitiesDB.autoShareQuests = false
     end
+    if type(KwaMiscUtilitiesDB.vendorProfitLine) ~= "boolean" then
+        KwaMiscUtilitiesDB.vendorProfitLine = true
+    end
+    if type(KwaMiscUtilitiesDB.profitableCrafts) ~= "boolean" then
+        KwaMiscUtilitiesDB.profitableCrafts = true
+    end
+    if type(KwaMiscUtilitiesDB.openCraftsInAuctionSearch) ~= "boolean" then
+        KwaMiscUtilitiesDB.openCraftsInAuctionSearch = false
+    end
     return KwaMiscUtilitiesDB
+end
+
+-- Profession features ---------------------------------------------------------
+
+local function OpenAuctionSearch(itemID)
+    itemID = tonumber(itemID)
+    if not itemID or itemID <= 0 then
+        return false
+    end
+    local addon = KwaLite.GetAddon and KwaLite:GetAddon("KwaAuctionSearch")
+    if not (addon and type(addon.OpenItem) == "function") then
+        return false
+    end
+    if KwaLite.IsAddonEnabled and not KwaLite:IsAddonEnabled("KwaAuctionSearch") then
+        return false
+    end
+    pcall(KwaLite.SetMinimized, KwaLite, false)
+    pcall(KwaLite.Show, KwaLite)
+    pcall(KwaLite.SelectAddon, KwaLite, "KwaAuctionSearch")
+    local ok, shown = pcall(addon.OpenItem, itemID)
+    return ok and shown and true or false
+end
+
+local function HandleRecipeClick(recipeID, itemID)
+    if not EnsureDB().openCraftsInAuctionSearch then
+        return
+    end
+    local crafts = MU.ProfitableCrafts
+    if not itemID and crafts and crafts.GetOutputItemID then
+        itemID = crafts.GetOutputItemID(recipeID)
+    end
+    if itemID then
+        OpenAuctionSearch(itemID)
+    end
+end
+
+local function ApplyFeatureSettings()
+    local db = EnsureDB()
+    if MU.VendorProfit and MU.VendorProfit.SetEnabled then
+        MU.VendorProfit.SetEnabled(db.vendorProfitLine)
+    end
+    if MU.ProfitableCrafts then
+        MU.ProfitableCrafts.onRecipeClick = HandleRecipeClick
+        if MU.ProfitableCrafts.SetEnabled then
+            MU.ProfitableCrafts.SetEnabled(db.profitableCrafts)
+        end
+    end
 end
 
 -- Time to Level minimized view ------------------------------------------------
@@ -383,6 +442,15 @@ local function SyncPanelState()
     if autoShareCheckbox then
         autoShareCheckbox:SetChecked(EnsureDB().autoShareQuests)
     end
+    if vendorProfitCheckbox then
+        vendorProfitCheckbox:SetChecked(EnsureDB().vendorProfitLine)
+    end
+    if highlightCraftsCheckbox then
+        highlightCraftsCheckbox:SetChecked(EnsureDB().profitableCrafts)
+    end
+    if openCraftsCheckbox then
+        openCraftsCheckbox:SetChecked(EnsureDB().openCraftsInAuctionSearch)
+    end
 end
 
 local function CreatePanel(parent)
@@ -454,6 +522,91 @@ local function CreatePanel(parent)
     description:SetWordWrap(true)
     description:SetText("When enabled, quests you accept are pushed to your group. Only works while grouped and only for shareable quests. Disabled by default.")
 
+    -- Professions
+    local professionsHeader = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    professionsHeader:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, -160)
+    professionsHeader:SetText("|cffffd100Professions|r")
+
+    vendorProfitCheckbox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+    vendorProfitCheckbox:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, -188)
+    vendorProfitCheckbox:SetSize(20, 20)
+    vendorProfitCheckbox:SetChecked(EnsureDB().vendorProfitLine)
+    vendorProfitCheckbox:SetScript("OnClick", function(self)
+        EnsureDB().vendorProfitLine = self:GetChecked() and true or false
+        ApplyFeatureSettings()
+    end)
+    vendorProfitCheckbox:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Vendor profit line", 1, 0.82, 0)
+        GameTooltip:AddLine("Adds a Vendor Profit line below Auctionator's crafting cost line.", 1, 1, 1, true)
+        GameTooltip:AddLine("Requires Auctionator's crafting info frame.", 0.7, 0.7, 0.7, true)
+        GameTooltip:Show()
+    end)
+    vendorProfitCheckbox:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+
+    local vendorProfitLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    vendorProfitLabel:SetPoint("LEFT", vendorProfitCheckbox, "RIGHT", 1, 0)
+    vendorProfitLabel:SetJustifyH("LEFT")
+    vendorProfitLabel:SetText("Vendor profit line")
+
+    highlightCraftsCheckbox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+    highlightCraftsCheckbox:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, -216)
+    highlightCraftsCheckbox:SetSize(20, 20)
+    highlightCraftsCheckbox:SetChecked(EnsureDB().profitableCrafts)
+    highlightCraftsCheckbox:SetScript("OnClick", function(self)
+        EnsureDB().profitableCrafts = self:GetChecked() and true or false
+        ApplyFeatureSettings()
+    end)
+    highlightCraftsCheckbox:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Craft profit highlights", 1, 0.82, 0)
+        GameTooltip:AddLine("Adds a Highlight button to the recipe list.", 1, 1, 1, true)
+        GameTooltip:AddLine("It cycles None, Vendor profit, and Auction profit.", 1, 1, 1, true)
+        GameTooltip:AddLine("Requires Auctionator for reagent prices.", 0.7, 0.7, 0.7, true)
+        GameTooltip:Show()
+    end)
+    highlightCraftsCheckbox:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+
+    local highlightCraftsLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    highlightCraftsLabel:SetPoint("LEFT", highlightCraftsCheckbox, "RIGHT", 1, 0)
+    highlightCraftsLabel:SetJustifyH("LEFT")
+    highlightCraftsLabel:SetText("Craft profit highlights")
+
+    openCraftsCheckbox = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+    openCraftsCheckbox:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, -244)
+    openCraftsCheckbox:SetSize(20, 20)
+    openCraftsCheckbox:SetChecked(EnsureDB().openCraftsInAuctionSearch)
+    openCraftsCheckbox:SetScript("OnClick", function(self)
+        EnsureDB().openCraftsInAuctionSearch = self:GetChecked() and true or false
+        ApplyFeatureSettings()
+    end)
+    openCraftsCheckbox:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Open crafts in Auction Search", 1, 0.82, 0)
+        GameTooltip:AddLine("Clicking a recipe opens its crafted item in the Auction Search plugin.", 1, 1, 1, true)
+        GameTooltip:AddLine("Requires the Auction Search plugin and Auctionator price data.", 0.7, 0.7, 0.7, true)
+        GameTooltip:Show()
+    end)
+    openCraftsCheckbox:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
+
+    local openCraftsLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    openCraftsLabel:SetPoint("LEFT", openCraftsCheckbox, "RIGHT", 1, 0)
+    openCraftsLabel:SetJustifyH("LEFT")
+    openCraftsLabel:SetText("Open crafts in Auction Search")
+
+    local professionsDescription = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    professionsDescription:SetPoint("TOPLEFT", openCraftsCheckbox, "BOTTOMLEFT", 0, -6)
+    professionsDescription:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -8, -272)
+    professionsDescription:SetJustifyH("LEFT")
+    professionsDescription:SetWordWrap(true)
+    professionsDescription:SetText("Profession features need Auctionator price data. Open crafts in Auction Search also needs the Auction Search plugin enabled.")
+
     return panel
 end
 
@@ -515,10 +668,12 @@ if KwaLite and KwaLite.RegisterAddon and KwaLite.Util then
         refresh = function() SyncPanelState() end,
         onLoad = function()
             UpdateQuestSharing()
+            ApplyFeatureSettings()
             SyncPanelState()
         end,
         onLogin = function()
             UpdateQuestSharing()
+            ApplyFeatureSettings()
             SyncPanelState()
         end,
     })
@@ -571,6 +726,7 @@ end)
 
 if type(KwaMiscUtilitiesDB) == "table" then
     UpdateQuestSharing()
+    ApplyFeatureSettings()
 end
 
 if KwaLite:IsMinimizedViewShown(ADDON_ID, TIME_TO_LEVEL_VIEW) then

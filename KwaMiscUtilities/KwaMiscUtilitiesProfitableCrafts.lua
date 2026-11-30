@@ -1,71 +1,27 @@
-local addonName, KU = ...
+local addonName, MU = ...
 
--- KwaProfitableCrafts: highlight profitable crafts (vendor or auction profit).
--- 3-way toggle: none / highlight vendor profit / highlight auction profit.
+-- Profitable crafts: tints recipe names in the professions recipe list by
+-- vendor or Auctionator profit. A "Highlight" button on the recipe list cycles
+-- None -> Vendor -> Auction -> None for the current session.
 --
--- Builds on the same "vendor profit" idea as KwaVendorProfit, but applies it to
--- every recipe row in the recipe list instead of just the selected recipe:
+--   profit = output price * quantity - reagent cost
 --
---     profit = (output price * output quantity) - reagent cost
--- output price = vendor sell price (vendor mode) or auction value (auction
--- mode, Auctionator auction price of the crafted item)
+-- Output price is the vendor sell price (Vendor) or Auctionator's auction price
+-- after the AH cut (Auction). Reagent costs come from Auctionator's price API,
+-- matching Auctionator's own crafting-cost maths. Without Auctionator there is
+-- no reliable reagent cost, so recipes stay unknown instead of being guessed.
 --
--- A recipe counts as PROFITABLE when profit > 0 (PROFIT_THRESHOLD). A recipe
--- whose output has no vendor sell price (nothing to sell to a vendor, or item
--- data not loaded yet), or whose schematic can't be read, is UNKNOWN and is
--- NOT treated as profitable. Nothing is highlighted on a guess.
+-- Zero profit is white, the best listed craft is bright green, and the worst is
+-- red. Endpoints are clamped at 5g so a single huge outlier does not wash out
+-- the rest of the list. Unknown recipes keep Blizzard's own name colour.
 --
--- Reagent cost mirrors Auctionator.CraftingInfo.CalculateCraftCost for the
--- no-allocated-reagents case (installed Auctionator source): for each BASIC
--- reagent slot, take the cheapest reagent option; unit price = vendor buy
--- price, else auction price, or vendor price when it exceeds 5x auction price;
--- optional (non-basic) reagents are ignored; no reagents -> 0. Reagent prices
--- need Auctionator (Auctionator.API.v1.GetVendorPriceByItemID /
--- GetAuctionPriceByItemID); a reagent with no known price counts as free (0),
--- like KwaVendorProfit (cost or 0) and Auctionator, so profit uses partial
--- cost. Output vendor sell price comes from C_Item.GetItemInfo. We don't call
--- C_Item.RequestLoadItemDataByID (it can re-enter Blizzard's recipe loader);
--- item data is re-checked on GET_ITEM_INFO_RECEIVED; until it loads a recipe
--- is unknown, not profitable.
+-- This module only needs KwaLite (it is part of KwaMiscUtilities). Auctionator
+-- is optional and every probe is feature-checked and pcall-wrapped.
 --
--- Enchanting has no item output in the schematic; known enchants map to an
--- output item via Auctionator.CraftingInfo.EnchantSpellsToItems (retail) or
--- .EnchantSpellsToItemData (this client) when available; otherwise enchanting
--- recipes are unknown.
---
--- Highlight: in "vendor" or "auction" mode, recipe names are tinted on a
--- profit gradient. Zero profit is white. The positive endpoint is the most
--- profitable recipe currently listed (bright green) and the negative endpoint
--- the least profitable one (bright red), so the best and worst visible crafts
--- always stand out. Each endpoint is clamped at 5g, so a list whose best craft
--- is worth more than 5g still reaches full green at 5g. Unknown recipes keep
--- Blizzard's own name color. Blizzard colors recipe names itself
--- (e.g. by skill-up difficulty) in Init / OnLeave, then we run; we tint known
--- rows and restore Blizzard's original name color otherwise. Hooks
--- ProfessionsRecipeListRecipeMixin.Init / OnLeave (+ per-row fallback). We never
--- modify the recipe list's data provider / scroll box; we only read the provider
--- to find the displayed profit range.
---
--- UI: a "Highlight" button on ProfessionsFrame.CraftingPage.RecipeList cycles
--- None -> Vendor profit -> Auction profit -> None. Session-local; not
--- persisted. /kwaprofit prints a profit breakdown for the selected recipe.
---
--- Event storms are coalesced into one deferred refresh per frame; in off mode
--- refresh is a cheap no-op; `Paint` never re-enters (hooksecurefunc, no
--- SetDataProvider, no item-load requests); `Paint` calls are pcall-safe reads.
---
--- Verified here: Lua syntax only (luac -p). NOT verified in-game on WoW
--- Forever. API names (C_TradeSkillUI.GetRecipeSchematic / GetRecipeInfo /
--- GetRecipeOutputItemData, schematic fields outputItemID / quantityMin /
--- reagentSlotSchematics / reagentType / quantityRequired / reagents[].itemID /
--- isEnchantingRecipe, Enum.CraftingReagentType.Basic, C_Item.GetItemInfo,
--- ProfessionsFrame.CraftingPage.RecipeList.ScrollBox,
--- ProfessionsRecipeListRecipeMixin, hooksecurefunc, UIPanelButtonTemplate,
--- Auctionator.API.v1, Auctionator.CraftingInfo) follow the installed WoW
--- Forever client + Auctionator sources and other addons on this client
--- (KwaVendorProfit, KwaItemLookup, ForeverPlusPlus); every probe is
--- feature-checked and wrapped in pcall so missing APIs degrade to "unknown".
--- Should be smoke-tested in game.
+-- Other code can set `MU.ProfitableCrafts.onRecipeClick` to receive a recipe ID
+-- when a recipe row is clicked, and call `GetOutputItemID(recipeID)` to find the
+-- item the recipe produces. The click handler works even while highlighting is
+-- disabled.
 
 local C_TradeSkillUI = C_TradeSkillUI
 local C_Item = C_Item
@@ -88,6 +44,7 @@ local MODE_LABEL = {
 }
 
 local mode = "none" -- "none" | "vendor" | "auction"
+local enabled = false
 
 local button
 
@@ -236,9 +193,10 @@ local function UnitPrice(itemID)
     return nil
 end
 
--- Total reagent cost per craft. Unknown (schematic missing) -> nil. No
--- reagents -> 0. A mandatory reagent with no known price contributes 0, exactly
--- like KwaVendorProfit (cost or 0) and Auctionator (GetByMinCostOption -> 0).
+-- Total reagent cost per craft. A missing schematic, or basic reagent slots
+-- without Auctionator to price them, makes the cost unknown (nil). No basic
+-- reagents costs 0. With Auctionator present, an unpriced reagent contributes 0,
+-- matching Auctionator's own cheapest-option calculation.
 local function ReagentCost(schematic)
     if not schematic then
         return nil
@@ -248,7 +206,7 @@ local function ReagentCost(schematic)
         return 0
     end
     local basicType = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic
-    local total = 0
+    local total, hasBasic = 0, false
     for _, slot in ipairs(slots) do
         local reagents = slot.reagents
         if reagents and #reagents > 0 then
@@ -260,6 +218,7 @@ local function ReagentCost(schematic)
                 isBasic = slot.required
             end
             if isBasic and required > 0 then
+                hasBasic = true
                 local min = nil
                 local priced = false
                 for _, reagent in ipairs(reagents) do
@@ -280,6 +239,9 @@ local function ReagentCost(schematic)
                 end
             end
         end
+    end
+    if hasBasic and not AuctionatorV1() then
+        return nil
     end
     return total
 end
@@ -541,7 +503,7 @@ local function RestoreLabel(row)
 end
 
 local function Paint(row)
-    if not row or not row.Label then
+    if not enabled or not row or not row.Label then
         return
     end
     local profit = mode ~= "none" and GetProfit(RowRecipeID(row), mode) or nil
@@ -572,6 +534,9 @@ local function RepaintRow(row)
 end
 
 local function RepaintAll(box)
+    if not enabled then
+        return
+    end
     box = box or ScrollBox()
     if not box then
         return
@@ -596,6 +561,19 @@ end
 local rowHooked = setmetatable({}, { __mode = "k" })
 local mixinHooked = false
 
+local function RecipeRowClicked(row)
+    local recipeID = RowRecipeID(row)
+    if not recipeID then
+        return
+    end
+    local module = MU.ProfitableCrafts
+    local handler = module and module.onRecipeClick
+    if not handler then
+        return
+    end
+    pcall(handler, recipeID, GetOutputItemID(recipeID))
+end
+
 local function HookRow(row, mixin)
     if not row or rowHooked[row] then
         return
@@ -607,6 +585,9 @@ local function HookRow(row, mixin)
     if row.OnLeave and (not mixin or row.OnLeave ~= mixin.OnLeave) then
         hooksecurefunc(row, "OnLeave", function(self) RepaintRow(self) end)
     end
+    if row.HookScript then
+        pcall(row.HookScript, row, "OnClick", function(self) RecipeRowClicked(self) end)
+    end
 end
 
 local function HookRows(box)
@@ -614,7 +595,10 @@ local function HookRows(box)
     if mixin and not mixinHooked then
         mixinHooked = true
         if mixin.Init then
-            hooksecurefunc(mixin, "Init", function(self) RepaintRow(self) end)
+            hooksecurefunc(mixin, "Init", function(self)
+                RepaintRow(self)
+                HookRow(self, mixin)
+            end)
         end
         if mixin.OnLeave then
             hooksecurefunc(mixin, "OnLeave", function(self) RepaintRow(self) end)
@@ -710,6 +694,7 @@ CreateButton = function(list)
     SetButtonFont(button)
     HideArrow(button)
     FitButton(button)
+    button:SetShown(enabled)
     button:SetScript("OnClick", function() CycleMode() end)
 end
 
@@ -732,7 +717,7 @@ local function runRefresh()
     scheduled = false
     pcall(function()
         EnsureHooked()
-        if mode == "none" then
+        if not enabled or mode == "none" then
             return
         end
         Invalidate()
@@ -754,7 +739,7 @@ end
 
 local function RepaintOnly()
     EnsureHooked()
-    if mode ~= "none" then
+    if enabled and mode ~= "none" then
         Invalidate()
         RepaintAll()
     end
@@ -763,6 +748,9 @@ end
 -- Mode ------------------------------------------------------------------------
 
 function CycleMode() -- global for the button; safe no-op if called early
+    if not enabled then
+        return
+    end
     local index = 1
     for i, name in ipairs(MODES) do
         if name == mode then
@@ -875,12 +863,32 @@ local function PrintBreakdown()
 end
 
 _G.SLASH_KWAPROFIT1 = "/kwaprofit"
+_G.SLASH_KWAMISCPROFIT1 = "/kwamiscprofit"
 _G.SlashCmdList = _G.SlashCmdList or {}
 _G.SlashCmdList["KWAPROFIT"] = function() pcall(PrintBreakdown) end
+_G.SlashCmdList["KWAMISCPROFIT"] = function() pcall(PrintBreakdown) end
 
--- Public API (also handy for testing); KwaUtils namespace.
-KU = KU or {}
-KU.KwaProfitableCrafts = {
+local function SetEnabled(state)
+    state = state and true or false
+    if enabled == state then
+        return
+    end
+    enabled = state
+    if enabled then
+        if button then button:Show() end
+        UpdateButton()
+    else
+        ClearTint()
+        if button then button:Hide() end
+    end
+    Invalidate()
+    EnsureHooked()
+    Refresh()
+end
+
+-- Public API. `onRecipeClick(recipeID, itemID)` is set by KwaMiscUtilities to
+-- open the crafted item in Auction Search.
+MU.ProfitableCrafts = {
     VendorProfit = VendorProfit,
     AuctionProfit = AuctionProfit,
     CraftProfit = CraftProfit,
@@ -890,6 +898,8 @@ KU.KwaProfitableCrafts = {
     ReagentCost = ReagentCost,
     GetOutputItemID = GetOutputItemID,
     GetSellPrice = GetSellPrice,
+    SetEnabled = SetEnabled,
+    IsEnabled = function() return enabled end,
     CycleMode = function() CycleMode() end,
     GetMode = function() return mode end,
     RepaintAll = RepaintAll,
