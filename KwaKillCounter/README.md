@@ -28,6 +28,7 @@ Simple WoW addon for tracking NPC kills and item drop sources. Ported to **WoW F
 The first page in the Kwa Lite plugin bar lists every registered plugin.
 
 - The search box filters the plugin list by name or ID.
+- **KwaLite** is pinned at the very top and opens core Kwa Lite settings. Currently it has **Minimize on escape press** (default on).
 - Each plugin has an enabled checkbox. Unchecked plugins are removed from the plugin bar and minimized bar, and their pages cannot be opened until they are checked again.
 - A **Settings** button appears next to a plugin only when that plugin registers its own settings panel.
 - Loot Tracker has settings: **Display** controls what its minimized entry shows — `Vendor`, `Auction`, or `Both` (default).

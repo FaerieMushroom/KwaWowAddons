@@ -50,6 +50,9 @@ local function EnsureDB()
     if type(KwaLiteDB.addons) ~= "table" then
         KwaLiteDB.addons = {}
     end
+    if type(KwaLiteDB.minimizeOnEscape) ~= "boolean" then
+        KwaLiteDB.minimizeOnEscape = true
+    end
     return KwaLiteDB
 end
 
@@ -128,6 +131,49 @@ end
 
 local function CloseWindow()
     KwaLite:Hide()
+end
+
+local escapeSink
+
+-- A hidden 1x1 `UISpecialFrames` entry makes Blizzard's `CloseAllWindows()`
+-- return true on Escape, so it does not fall through to `ShowUIPanel(GameMenuFrame)`.
+-- Key propagation stays enabled; this does not block other frames/addons from
+-- receiving or handling Escape. Blizzard's `CloseSpecialWindows` hides the sink,
+-- so it is shown again on the next frame. Bag/profession/other windows still close.
+local function EnsureEscapeSink()
+    if not escapeSink then
+        escapeSink = CreateFrame("Frame", "KwaLiteEscapeSink", UIParent)
+        escapeSink:SetSize(1, 1)
+        escapeSink:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -2, 2)
+        escapeSink:SetAlpha(0)
+        escapeSink:EnableMouse(false)
+        escapeSink:EnableKeyboard(false)
+    end
+
+    if type(_G.UISpecialFrames) == "table" then
+        local found = false
+        for _, name in ipairs(_G.UISpecialFrames) do
+            if name == "KwaLiteEscapeSink" then
+                found = true
+                break
+            end
+        end
+        if not found then
+            _G.UISpecialFrames[#_G.UISpecialFrames + 1] = "KwaLiteEscapeSink"
+        end
+    end
+
+    escapeSink:Show()
+    return escapeSink
+end
+
+local function RearmEscapeSink()
+    if not (C_Timer and C_Timer.After) then
+        return
+    end
+    C_Timer.After(0, function()
+        if escapeSink then escapeSink:Show() end
+    end)
 end
 
 local function CreateContextMenu()
@@ -526,6 +572,7 @@ end
 local function CreateUI()
     if initialized and frame then return frame end
     initialized = true
+    EnsureEscapeSink()
 
     frame = CreateFrame("Frame", "KwaLiteFrame", UIParent, "BackdropTemplate")
     frame:SetSize(FRAME_WIDTH, FRAME_HEIGHT)
@@ -614,12 +661,14 @@ local function CreateUI()
         local handled = (key == "ESCAPE" or key == "ESC")
             and not minimized
             and self:IsShown()
+            and KwaLite:IsMinimizeOnEscape()
         if self.SetPropagateKeyboardInput then
-            self:SetPropagateKeyboardInput(true)
+            pcall(self.SetPropagateKeyboardInput, self, true)
         end
         if handled then
             HideContextMenu()
             KwaLite:SetMinimized(true)
+            RearmEscapeSink()
         end
     end)
     frame:SetScript("OnShow", function()
@@ -973,6 +1022,14 @@ end
 function KwaLite:SetMinimized(state)
     minimized = state and true or false
     ApplyMinimizedState()
+end
+
+function KwaLite:IsMinimizeOnEscape()
+    return EnsureDB().minimizeOnEscape ~= false
+end
+
+function KwaLite:SetMinimizeOnEscape(state)
+    EnsureDB().minimizeOnEscape = state and true or false
 end
 
 function KwaLite:Show()

@@ -33,6 +33,9 @@ local searchText = ""
 local mode = "list"
 local settingsAddonID
 
+local coreRow
+local coreSettingsPage
+
 local Refresh
 
 local function UpdateMode()
@@ -52,9 +55,69 @@ end
 local function CloseSettings()
     mode = "list"
     settingsAddonID = nil
+    if coreSettingsPage then coreSettingsPage:Hide() end
     settingsHost:Hide()
     UpdateMode()
     Refresh()
+end
+
+local function HideSettingsPages(except)
+    if coreSettingsPage then coreSettingsPage:Hide() end
+    for _, entry in ipairs(KwaLite:GetAddons()) do
+        if entry.id ~= except and entry.settingsPage then
+            entry.settingsPage:Hide()
+        end
+    end
+end
+
+local function CreateCoreSettings(host)
+    if coreSettingsPage then return coreSettingsPage end
+
+    local page = CreateFrame("Frame", nil, host)
+    page:SetAllPoints(host)
+    page:Hide()
+
+    local header = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    header:SetPoint("TOPLEFT", page, "TOPLEFT", 0, 0)
+    header:SetText("|cffffd100KwaLite|r")
+
+    local check = CreateFrame("CheckButton", nil, page, "UICheckButtonTemplate")
+    check:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -28)
+    check:SetSize(20, 20)
+    check:SetChecked(KwaLite:IsMinimizeOnEscape())
+    check:SetScript("OnClick", function(self)
+        KwaLite:SetMinimizeOnEscape(self:GetChecked() and true or false)
+    end)
+    page.minimizeOnEscapeCheckbox = check
+
+    local label = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetPoint("LEFT", check, "RIGHT", 1, 0)
+    label:SetJustifyH("LEFT")
+    label:SetText("Minimize on escape press")
+
+    local description = page:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    description:SetPoint("TOPLEFT", check, "BOTTOMLEFT", 0, -6)
+    description:SetPoint("TOPRIGHT", page, "TOPRIGHT", -8, -54)
+    description:SetJustifyH("LEFT")
+    description:SetWordWrap(true)
+    description:SetText("When checked, pressing Esc while Kwa Lite is maximized minimizes it.")
+
+    coreSettingsPage = page
+    return page
+end
+
+local function OpenCoreSettings()
+    local page = CreateCoreSettings(settingsHost)
+    if page.minimizeOnEscapeCheckbox then
+        page.minimizeOnEscapeCheckbox:SetChecked(KwaLite:IsMinimizeOnEscape())
+    end
+    HideSettingsPages()
+    settingsAddonID = nil
+    settingsTitle:SetText("KwaLite")
+    if page.SetAllPoints then page:SetAllPoints(settingsHost) end
+    page:Show()
+    mode = "settings"
+    UpdateMode()
 end
 
 local function OpenSettings(id)
@@ -64,11 +127,7 @@ local function OpenSettings(id)
     local page = KwaLite:CreateAddonSettings(id, settingsHost)
     if not page then return end
 
-    for _, entry in ipairs(KwaLite:GetAddons()) do
-        if entry.id ~= id and entry.settingsPage then
-            entry.settingsPage:Hide()
-        end
-    end
+    HideSettingsPages(id)
 
     settingsAddonID = id
     settingsTitle:SetText(addon.name or addon.id)
@@ -152,7 +211,15 @@ Refresh = function()
     end
 
     local total = #list
-    local y = 0
+    local y = ROW_HEIGHT
+    if coreRow then
+        coreRow:ClearAllPoints()
+        coreRow:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
+        coreRow:SetPoint("TOPRIGHT", content, "TOPRIGHT", 0, 0)
+        coreRow:SetHeight(ROW_HEIGHT)
+        coreRow.background:Hide()
+        coreRow:Show()
+    end
     for index = 1, total do
         local addon = list[index]
         local row = AcquireRow(index)
@@ -244,6 +311,33 @@ local function CreatePanel(parent)
     end)
 
     scroll, content = Util.CreateScrollPanel(panel, { top = 26 })
+
+    -- Kwa Lite core settings, pinned above plugins; not a registered plugin.
+    coreRow = CreateFrame("Button", nil, content)
+    coreRow:SetHeight(ROW_HEIGHT)
+    Util.AddRowHoverBackground(coreRow, 0.04)
+    Util.SetHoverScripts(coreRow)
+
+    local coreIcon = coreRow:CreateTexture(nil, "ARTWORK")
+    coreIcon:SetSize(ICON_SIZE, ICON_SIZE)
+    coreIcon:SetPoint("LEFT", coreRow, "LEFT", 22, 0)
+    coreIcon:SetTexture("Interface\\Icons\\INV_Misc_Gear_01")
+    coreIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+    coreRow.text = coreRow:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    coreRow.text:SetPoint("LEFT", coreIcon, "RIGHT", 5, 0)
+    coreRow.text:SetPoint("RIGHT", coreRow, "RIGHT", -70, 0)
+    coreRow.text:SetJustifyH("LEFT")
+    coreRow.text:SetWordWrap(false)
+    coreRow.text:SetText("KwaLite")
+    coreRow.text:SetTextColor(1, 0.82, 0)
+
+    coreRow.settings = CreateFrame("Button", nil, coreRow, "UIPanelButtonTemplate")
+    coreRow.settings:SetSize(62, 18)
+    coreRow.settings:SetPoint("RIGHT", coreRow, "RIGHT", 0, 0)
+    coreRow.settings:SetText("Settings")
+    coreRow.settings:SetScript("OnClick", OpenCoreSettings)
+    coreRow:SetScript("OnClick", OpenCoreSettings)
 
     emptyLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     emptyLabel:SetPoint("TOPLEFT", panel, "TOPLEFT", 2, -30)
