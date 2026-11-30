@@ -11,7 +11,7 @@ The plugin is optional: it only registers when the player is a **Hunter**. Other
 - Only shows abilities that are available to the summoned pet's family (for example, `Shell Shield` only appears for turtles).
 - Splits unlearned abilities into **trainer** and **tame** sections, then lists known abilities. Trainer skills show the best rank for the current pet level; tameable skills list **every unlearned rank separately**, so each tame source is visible, limited to ranks at or below the hunter's level.
 - Each row shows the ability icon, name, rank, pet level requirement, and TP cost. Unlearned rows say only `Tame` or `Pet trainer`; hover for source mobs.
-- **Show unlearnable** checkbox reveals abilities that the current pet family cannot learn, grouped at the top.
+- **Show unlearnable** checkbox reveals abilities that the current pet family cannot learn, grouped at the top. When no pet is summoned, all pet skills are shown, including unlearnable, with no family or pet-level filtering.
 - Hover any ability row for a tooltip. Known abilities use the real spell tooltip when a spell ID can be resolved; otherwise a custom tooltip shows the Petopia description, rank details, and source mobs.
 - No minimized-bar readout; the panel is only available in the expanded Kwa Lite window.
 

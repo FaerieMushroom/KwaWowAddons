@@ -549,19 +549,12 @@ local function BuildContent()
     if not content then return end
     ResetRows()
 
-    -- Without a pet there is no family or level to filter by, and no tame
-    -- sources are usable yet, so only show the general trainer skills.
+    -- With no pet there is no family or pet level to filter by, and no known
+    -- pet ranks. Show every ability in the reference data, including unlearnable.
     if not state.petName then
-        local trainer = {}
-        for _, ability in ipairs(KPS.Abilities or {}) do
-            local rank = BestRank(ability, nil)
-            if rank and rank.trainer then
-                trainer[#trainer + 1] = ability
-            end
-        end
-
-        local y = SectionHeader(0, "Unlearned trainer skills (" .. #trainer .. ")")
-        for _, ability in ipairs(trainer) do
+        local abilities = KPS.Abilities or {}
+        local y = SectionHeader(0, "All pet skills (" .. #abilities .. ")")
+        for _, ability in ipairs(abilities) do
             y = AddSkillRow(y, ability, BestRank(ability, nil), "unlearned")
         end
 
