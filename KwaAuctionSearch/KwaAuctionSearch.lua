@@ -46,6 +46,11 @@ local graphLines = {}
 local graphLabels = {}
 local graphLineCount = 0
 local graphPoints = {}
+local countGraphFrame
+local countGraphLabels = {}
+local countLines = {}
+local countLineCount = 0
+local countGraphPoints = {}
 local HideGraphHover
 local selectedItemID
 local detailMode = false
@@ -220,6 +225,9 @@ local function GetPriceHistoryData(dbKey)
                     day = day,
                     minSeen = low,
                     maxSeen = high,
+                    available = type(entry.a) == "table"
+                        and (tonumber(entry.a[day]) or tonumber(entry.a[tostring(day)]))
+                        or nil,
                 }
             end
         end
@@ -238,6 +246,11 @@ local FormatMoney = Util.FormatMoney
 local function FormatPrice(price)
     if type(price) ~= "number" then return "|cff9d9d9d--|r" end
     return FormatMoney(price)
+end
+
+local function FormatCount(count)
+    if type(count) ~= "number" then return "|cff9d9d9d--|r" end
+    return tostring(math.floor(count + 0.5))
 end
 
 local function NextGraphLine()
@@ -265,6 +278,29 @@ local function SetGraphLabel(label, text)
     if not label then return end
     label:SetText(text or "")
     label:SetShown(text ~= nil and text ~= "")
+end
+
+local function HideCountGraphHover()
+    if countGraphFrame then
+        countGraphFrame.hoverIndex = nil
+        if countGraphFrame.tipAnchor then countGraphFrame.tipAnchor:Hide() end
+    end
+    if GameTooltip then GameTooltip:Hide() end
+end
+
+local function DrawCountSegment(x1, y1, x2, y2, r, g, b, a, thickness)
+    if not countGraphFrame then return end
+    countLineCount = countLineCount + 1
+    local line = countLines[countLineCount]
+    if not line then
+        line = countGraphFrame:CreateLine(nil, "ARTWORK", nil, 1)
+        countLines[countLineCount] = line
+    end
+    line:Show()
+    line:SetColorTexture(r, g, b, a)
+    line:SetThickness(thickness or 1)
+    line:SetStartPoint("BOTTOMLEFT", countGraphFrame, x1, y1)
+    line:SetEndPoint("BOTTOMLEFT", countGraphFrame, x2, y2)
 end
 
 local function DrawGraph(history)
@@ -396,6 +432,198 @@ local function DrawGraph(history)
     end
 end
 
+local function CursorInFrame(frame)
+    if not frame then return true end
+    local target = frame.hover or frame
+    local scale = target:GetEffectiveScale() or 1
+    local cursorX, cursorY = GetCursorPosition()
+    local left, bottom = target:GetLeft(), target:GetBottom()
+    local width, height = target:GetWidth(), target:GetHeight()
+    if not (cursorX and cursorY and left and bottom and width and height) then
+        return true
+    end
+    local x = cursorX / scale - left
+    local y = cursorY / scale - bottom
+    return x >= 0 and x <= width and y >= 0 and y <= height
+end
+
+local function NearestPointIndex(points, x)
+    local index, best
+    for pointIndex, point in ipairs(points) do
+        local distance = math.abs(point.x - x)
+        if not best or distance < best then
+            best = distance
+            index = pointIndex
+        end
+    end
+    return index
+end
+
+local function ShowHoverTooltip(owner, point, title, addLines)
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:ClearLines()
+    GameTooltip:AddLine(tostring(point.date or title), 1, 0.82, 0)
+    if addLines then
+        addLines(GameTooltip, point)
+    end
+    GameTooltip:Show()
+end
+
+local function CursorInCountGraph()
+    return CursorInFrame(countGraphFrame)
+end
+
+local function UpdateCountGraphHover()
+    if not countGraphFrame or not countGraphFrame.hovered then return end
+    if #countGraphPoints == 0 then HideCountGraphHover() return end
+
+    local scale = countGraphFrame:GetEffectiveScale() or 1
+    local cursorX, cursorY = GetCursorPosition()
+    local left, bottom = countGraphFrame:GetLeft(), countGraphFrame:GetBottom()
+    if not (cursorX and cursorY and left and bottom) then return end
+
+    local x = cursorX / scale - left
+    local y = cursorY / scale - bottom
+    local plotLeft = countGraphFrame.plotLeft or 0
+    local plotRight = countGraphFrame.plotRight or 0
+    local plotBottom = countGraphFrame.plotBottom or 0
+    local plotTop = countGraphFrame.plotTop or 0
+    if x < plotLeft - 4 or x > plotRight + 4
+        or y < plotBottom - 6 or y > plotTop + 6 then
+        HideCountGraphHover()
+        return
+    end
+
+    local index = NearestPointIndex(countGraphPoints, x)
+    if not index then HideCountGraphHover() return end
+    if countGraphFrame.hoverIndex == index then return end
+    countGraphFrame.hoverIndex = index
+
+    local point = countGraphPoints[index]
+    if countGraphFrame.tipAnchor then
+        countGraphFrame.tipAnchor:ClearAllPoints()
+        countGraphFrame.tipAnchor:SetPoint("CENTER", countGraphFrame, "BOTTOMLEFT",
+            point.x, point.y or plotBottom)
+        countGraphFrame.tipAnchor:Show()
+    end
+
+    ShowHoverTooltip(countGraphFrame.tipAnchor or countGraphFrame, point, "Available listed", function(tooltip, hoverPoint)
+        tooltip:AddDoubleLine("Listed:", FormatCount(hoverPoint.available),
+            0.9, 0.9, 0.9, 0.45, 0.75, 1)
+    end)
+end
+
+-- Auctionator stores `a` = highest quantity listed per scan day. Draw it as a
+-- second graph; history points without `available` are skipped, not shown as 0.
+local function DrawCountGraph(history)
+    if not countGraphFrame then return end
+
+    local width = countGraphFrame:GetWidth() or 0
+    local height = countGraphFrame:GetHeight() or 0
+    if width < 60 then width = 250 end
+    if height < 60 then height = 120 end
+
+    countLineCount = 0
+    countGraphPoints = {}
+    countGraphFrame.empty:Hide()
+    HideCountGraphHover()
+
+    local points = {}
+    for _, point in ipairs(history or {}) do
+        if type(point.available) == "number" and point.available >= 0 then
+            points[#points + 1] = point
+        end
+    end
+
+    SetGraphLabel(countGraphLabels.maximum, nil)
+    SetGraphLabel(countGraphLabels.firstDate, nil)
+    SetGraphLabel(countGraphLabels.lastDate, nil)
+
+    if #points == 0 then
+        countGraphFrame.empty:Show()
+        SetGraphLabel(countGraphLabels.summary, "No listed-quantity stats available.")
+        for index = countLineCount + 1, #countLines do
+            countLines[index]:Hide()
+        end
+        return
+    end
+
+    local left, right = 8, width - 8
+    local bottom, top = 16, height - 24
+    if right <= left or top <= bottom then return end
+
+    local maxAvailable = 0
+    for _, point in ipairs(points) do
+        if point.available > maxAvailable then maxAvailable = point.available end
+    end
+    local axisMax = maxAvailable > 0 and maxAvailable * 1.1 or 1
+
+    local function XFor(index)
+        if #points == 1 then return (left + right) / 2 end
+        return left + ((index - 1) / (#points - 1)) * (right - left)
+    end
+
+    local function YFor(value)
+        return bottom + ((value or 0) / axisMax) * (top - bottom)
+    end
+
+    countGraphFrame.plotLeft = left
+    countGraphFrame.plotRight = right
+    countGraphFrame.plotBottom = bottom
+    countGraphFrame.plotTop = top
+
+    for index, point in ipairs(points) do
+        countGraphPoints[index] = {
+            x = XFor(index),
+            y = YFor(point.available),
+            available = point.available,
+            date = point.date,
+            day = point.day,
+        }
+    end
+
+    for _, fraction in ipairs({ 0, 0.5, 1 }) do
+        local y = bottom + fraction * (top - bottom)
+        DrawCountSegment(left, y, right, y, 1, 1, 1, 0.06, 1)
+    end
+
+    for index, point in ipairs(points) do
+        local x = XFor(index)
+        DrawCountSegment(x, YFor(0), x, YFor(point.available), 0.45, 0.75, 1, 0.22, 3)
+    end
+
+    for index = 1, #points - 1 do
+        DrawCountSegment(XFor(index), YFor(points[index].available),
+            XFor(index + 1), YFor(points[index + 1].available),
+            0.45, 0.75, 1, 1, 1.5)
+    end
+    if #points == 1 then
+        local x = XFor(1)
+        DrawCountSegment(x - 3, YFor(points[1].available), x + 3, YFor(points[1].available),
+            0.45, 0.75, 1, 1, 1.5)
+    end
+
+    for index = countLineCount + 1, #countLines do
+        countLines[index]:Hide()
+    end
+
+    local totalAvailable = 0
+    for _, point in ipairs(points) do
+        totalAvailable = totalAvailable + point.available
+    end
+    local averageAvailable = totalAvailable / #points
+    local latestAvailable = points[#points].available
+
+    SetGraphLabel(countGraphLabels.maximum, "max " .. FormatCount(math.floor(maxAvailable)))
+    SetGraphLabel(countGraphLabels.firstDate, tostring(points[1].date or ""))
+    SetGraphLabel(countGraphLabels.lastDate, tostring(points[#points].date or ""))
+    countGraphLabels.summary:SetText(
+        "|cff9d9d9dLatest:|r " .. FormatCount(latestAvailable)
+        .. "  |cff9d9d9dAvg:|r " .. FormatCount(math.floor(averageAvailable + 0.5))
+    )
+    countGraphLabels.summary:Show()
+end
+
 local function SetLabel(fontString, label, value)
     fontString:SetText("|cff9d9d9d" .. label .. ":|r " .. FormatPrice(value))
 end
@@ -472,7 +700,7 @@ local function CreateDetailPage()
     graphFrame = CreateFrame("Frame", nil, detailFrame, "BackdropTemplate")
     graphFrame:SetPoint("TOPLEFT", detailFrame, "TOPLEFT", 0, -84)
     graphFrame:SetPoint("TOPRIGHT", detailFrame, "TOPRIGHT", -4, -84)
-    graphFrame:SetHeight(190)
+    graphFrame:SetHeight(150)
     graphFrame:SetBackdrop({
         bgFile = "Interface\\Buttons\\WHITE8X8",
         edgeFile = "Interface\\Buttons\\WHITE8X8",
@@ -553,16 +781,7 @@ local function CreateDetailPage()
     graphFrame.hover:SetFrameLevel(graphFrame:GetFrameLevel() + 3)
 
     local function CursorInGraph()
-        local scale = graphFrame.hover:GetEffectiveScale() or 1
-        local cursorX, cursorY = GetCursorPosition()
-        local left, bottom = graphFrame.hover:GetLeft(), graphFrame.hover:GetBottom()
-        local width, height = graphFrame.hover:GetWidth(), graphFrame.hover:GetHeight()
-        if not (cursorX and cursorY and left and bottom and width and height) then
-            return true
-        end
-        local x = cursorX / scale - left
-        local y = cursorY / scale - bottom
-        return x >= 0 and x <= width and y >= 0 and y <= height
+        return CursorInFrame(graphFrame)
     end
 
     local function UpdateGraphHover()
@@ -586,14 +805,7 @@ local function CreateDetailPage()
             return
         end
 
-        local index, best
-        for pointIndex, point in ipairs(graphPoints) do
-            local distance = math.abs(point.x - x)
-            if not best or distance < best then
-                best = distance
-                index = pointIndex
-            end
-        end
+        local index = NearestPointIndex(graphPoints, x)
         if not index then HideGraphHover() return end
         if graphFrame.hoverIndex == index then return end
         graphFrame.hoverIndex = index
@@ -615,14 +827,12 @@ local function CreateDetailPage()
         graphFrame.tipAnchor:SetPoint("CENTER", graphFrame, "BOTTOMLEFT", point.x, point.yMin)
         graphFrame.tipAnchor:Show()
 
-        GameTooltip:SetOwner(graphFrame.tipAnchor, "ANCHOR_RIGHT")
-        GameTooltip:ClearLines()
-        GameTooltip:AddLine(tostring(point.date or "Price history"), 1, 0.82, 0)
-        GameTooltip:AddDoubleLine("Low:", FormatPrice(point.minSeen),
-            0.9, 0.9, 0.9, 0.35, 0.85, 0.45)
-        GameTooltip:AddDoubleLine("Max:", FormatPrice(point.maxSeen),
-            0.9, 0.9, 0.9, 1, 0.8, 0.2)
-        GameTooltip:Show()
+        ShowHoverTooltip(graphFrame.tipAnchor, point, "Price history", function(tooltip, hoverPoint)
+            tooltip:AddDoubleLine("Low:", FormatPrice(hoverPoint.minSeen),
+                0.9, 0.9, 0.9, 0.35, 0.85, 0.45)
+            tooltip:AddDoubleLine("Max:", FormatPrice(hoverPoint.maxSeen),
+                0.9, 0.9, 0.9, 1, 0.8, 0.2)
+        end)
     end
 
     graphFrame.refreshHover = UpdateGraphHover
@@ -642,9 +852,71 @@ local function CreateDetailPage()
         if graphFrame.hovered then UpdateGraphHover() end
     end)
 
+    countGraphFrame = CreateFrame("Frame", nil, detailFrame, "BackdropTemplate")
+    countGraphFrame:SetPoint("TOPLEFT", graphFrame, "BOTTOMLEFT", 0, -42)
+    countGraphFrame:SetPoint("TOPRIGHT", graphFrame, "BOTTOMRIGHT", 0, -42)
+    countGraphFrame:SetHeight(120)
+    countGraphFrame:SetBackdrop({
+        bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Buttons\\WHITE8X8",
+        edgeSize = 1,
+        insets = { left = 1, right = 1, top = 1, bottom = 1 },
+    })
+    countGraphFrame:SetBackdropColor(0.05, 0.05, 0.07, 0.9)
+    countGraphFrame:SetBackdropBorderColor(0.24, 0.24, 0.3, 1)
+
+    local countTitle = countGraphFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    countTitle:SetPoint("TOPLEFT", countGraphFrame, "TOPLEFT", 5, -3)
+    countTitle:SetText("Available listed")
+    countGraphLabels.title = countTitle
+
+    countGraphLabels.maximum = countGraphFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    countGraphLabels.maximum:SetPoint("TOPRIGHT", countGraphFrame, "TOPRIGHT", -5, -3)
+    countGraphLabels.maximum:SetJustifyH("RIGHT")
+
+    countGraphLabels.firstDate = countGraphFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    countGraphLabels.firstDate:SetPoint("BOTTOMLEFT", countGraphFrame, "BOTTOMLEFT", 5, 2)
+    countGraphLabels.lastDate = countGraphFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    countGraphLabels.lastDate:SetPoint("BOTTOMRIGHT", countGraphFrame, "BOTTOMRIGHT", -5, 2)
+    countGraphLabels.lastDate:SetJustifyH("RIGHT")
+
+    countGraphFrame.empty = countGraphFrame:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+    countGraphFrame.empty:SetPoint("CENTER", countGraphFrame, "CENTER", 0, 0)
+    countGraphFrame.empty:SetText("No listed-quantity data stored")
+    countGraphFrame.empty:Hide()
+
+    countGraphFrame.tipAnchor = CreateFrame("Frame", nil, countGraphFrame)
+    countGraphFrame.tipAnchor:SetSize(1, 1)
+    countGraphFrame.tipAnchor:Hide()
+
+    countGraphFrame.hover = CreateFrame("Frame", nil, countGraphFrame)
+    countGraphFrame.hover:SetAllPoints(countGraphFrame)
+    countGraphFrame.hover:EnableMouse(true)
+    countGraphFrame.hover:SetFrameLevel(countGraphFrame:GetFrameLevel() + 3)
+    countGraphFrame.hover:SetScript("OnEnter", function()
+        countGraphFrame.hovered = true
+        UpdateCountGraphHover()
+    end)
+    countGraphFrame.hover:SetScript("OnLeave", function()
+        if CursorInCountGraph() then return end
+        countGraphFrame.hovered = false
+        HideCountGraphHover()
+    end)
+    countGraphFrame.hover:SetScript("OnUpdate", function()
+        if countGraphFrame.hovered then UpdateCountGraphHover() end
+    end)
+
+    countGraphLabels.summary = detailFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    countGraphLabels.summary:SetPoint("TOPLEFT", countGraphFrame, "BOTTOMLEFT", 0, -4)
+    countGraphLabels.summary:SetPoint("TOPRIGHT", countGraphFrame, "BOTTOMRIGHT", 0, -4)
+    countGraphLabels.summary:SetJustifyH("LEFT")
+    countGraphLabels.summary:SetWordWrap(true)
+
     detailFrame:SetScript("OnHide", function()
         graphFrame.hovered = false
         if HideGraphHover then HideGraphHover() end
+        if countGraphFrame then countGraphFrame.hovered = false end
+        HideCountGraphHover()
     end)
 end
 
@@ -671,6 +943,7 @@ RefreshDetail = function()
 
     local history = dbKey and GetPriceHistoryData(dbKey) or nil
     DrawGraph(history)
+    DrawCountGraph(history)
 end
 
 ShowDetail = function(itemID)
