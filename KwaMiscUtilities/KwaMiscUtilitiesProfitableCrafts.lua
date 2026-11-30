@@ -123,6 +123,7 @@ end
 
 -- Output item ID for vendor sale, plus the schematic (for reagents / quantity).
 local function GetOutputItemID(recipeID)
+    recipeID = tonumber(recipeID) or recipeID
     local schematic = GetSchematic(recipeID)
     local output = schematic and tonumber(schematic.outputItemID)
     if output and output > 0 then
@@ -130,6 +131,16 @@ local function GetOutputItemID(recipeID)
     end
 
     local info = GetRecipeInfo(recipeID)
+    local recipeOutput = info and tonumber(info.outputItemID or info.itemID)
+    if recipeOutput and recipeOutput > 0 then
+        return recipeOutput, schematic
+    end
+    local hyperlinkID = info and type(info.hyperlink) == "string"
+        and tonumber(info.hyperlink:match("item:(%d+)")) or nil
+    if hyperlinkID and hyperlinkID > 0 then
+        return hyperlinkID, schematic
+    end
+
     local isEnchant = (schematic and schematic.isEnchantingRecipe)
         or (info and info.isEnchantingRecipe)
     if isEnchant then
@@ -561,8 +572,11 @@ end
 local rowHooked = setmetatable({}, { __mode = "k" })
 local mixinHooked = false
 
-local function RecipeRowClicked(row)
-    local recipeID = RowRecipeID(row)
+local lastClickKey
+local lastClickAt = 0
+
+local function RecipeRowClicked(row, recipeID)
+    recipeID = recipeID or RowRecipeID(row)
     if not recipeID then
         return
     end
@@ -571,11 +585,56 @@ local function RecipeRowClicked(row)
     if not handler then
         return
     end
-    pcall(handler, recipeID, GetOutputItemID(recipeID))
+
+    local itemID = GetOutputItemID(recipeID)
+    local now = (GetTime and GetTime()) or 0
+    local key = tostring(recipeID) .. ":" .. tostring(itemID)
+    -- Duplicated row/mixin hooks can fire for one physical click; collapse
+    -- those into one Auction Search open.
+    if key == lastClickKey and now - lastClickAt < 0.1 then
+        return
+    end
+    lastClickKey = key
+    lastClickAt = now
+
+    pcall(handler, recipeID, itemID)
+end
+
+-- Run after Blizzard has finished its own OnClick. Opening KwaLite from inside
+-- the recipe row's click handler can fire Blizzard profession layout updates
+-- before its crafting transaction has been rebuilt.
+local function QueueRecipeRowClicked(row)
+    local recipeID = RowRecipeID(row)
+    if not recipeID then
+        return
+    end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.05, function() RecipeRowClicked(row, recipeID) end)
+    else
+        RecipeRowClicked(row, recipeID)
+    end
+end
+
+local function HookClick(row)
+    if not row then
+        return
+    end
+    if row.HookScript then
+        pcall(row.HookScript, row, "OnClick", function(self) QueueRecipeRowClicked(self) end)
+    end
+    if type(row.OnClick) == "function" then
+        pcall(hooksecurefunc, row, "OnClick", function(...) QueueRecipeRowClicked(row) end)
+    end
 end
 
 local function HookRow(row, mixin)
-    if not row or rowHooked[row] then
+    if not row then
+        return
+    end
+    -- Re-add click hooks on every re-init; Blizzard may replace the frame
+    -- script when a row is recycled. `lastClick*` prevents duplicate opens.
+    HookClick(row)
+    if rowHooked[row] then
         return
     end
     rowHooked[row] = true
@@ -584,9 +643,6 @@ local function HookRow(row, mixin)
     end
     if row.OnLeave and (not mixin or row.OnLeave ~= mixin.OnLeave) then
         hooksecurefunc(row, "OnLeave", function(self) RepaintRow(self) end)
-    end
-    if row.HookScript then
-        pcall(row.HookScript, row, "OnClick", function(self) RecipeRowClicked(self) end)
     end
 end
 
@@ -602,6 +658,9 @@ local function HookRows(box)
         end
         if mixin.OnLeave then
             hooksecurefunc(mixin, "OnLeave", function(self) RepaintRow(self) end)
+        end
+        if type(mixin.OnClick) == "function" then
+            pcall(hooksecurefunc, mixin, "OnClick", function(self) QueueRecipeRowClicked(self) end)
         end
     end
     if box and box.ForEachFrame then

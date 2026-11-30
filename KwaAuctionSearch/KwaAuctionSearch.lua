@@ -1074,7 +1074,6 @@ local function OpenItem(itemID)
     if indexDirty then BuildIndex() end
     if not itemKey[itemID] and not itemMeta[itemID] then
         FetchItemMeta(itemID)
-        RequestItemData(itemID)
     end
 
     if itemKey[itemID] then
