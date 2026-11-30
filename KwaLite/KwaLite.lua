@@ -534,6 +534,7 @@ local function CreateUI()
     frame:SetClampedToScreen(true)
     frame:SetMovable(true)
     frame:EnableMouse(true)
+    frame:EnableKeyboard(true)
     frame:SetBackdrop({
         bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
         edgeFile = "Interface\\Buttons\\WHITE8X8",
@@ -609,6 +610,18 @@ local function CreateUI()
     pageHost = CreateFrame("Frame", nil, frame)
     pageHost:Hide()
 
+    frame:SetScript("OnKeyDown", function(self, key)
+        local handled = (key == "ESCAPE" or key == "ESC")
+            and not minimized
+            and self:IsShown()
+        if self.SetPropagateKeyboardInput then
+            self:SetPropagateKeyboardInput(true)
+        end
+        if handled then
+            HideContextMenu()
+            KwaLite:SetMinimized(true)
+        end
+    end)
     frame:SetScript("OnShow", function()
         if minimized then
             ApplyMinimizedState()
