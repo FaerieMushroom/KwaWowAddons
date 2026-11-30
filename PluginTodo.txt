@@ -1,3 +1,2 @@
-not enough runes would be amazing but probably unrealistic...
-
 Droprate sharing between addon users: planned, see KwaDropShare/PLAN.md (not started).
+option to move minimized button button to left, sidebar to left.
