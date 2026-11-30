@@ -53,13 +53,15 @@ local countLineCount = 0
 local countGraphPoints = {}
 local HideGraphHover
 local selectedItemID
+local selectedDBKey
+local selectedName
 local detailMode = false
 
 local itemMeta = {}
 local itemKey = {}
 local itemKeyScore = {}
-local indexIDs = {}
-local indexSeen = {}
+local indexEntries = {}
+local indexSeenItem = {}
 local resolveQueue = {}
 local resolveHead = 1
 local indexDirty = true
@@ -87,6 +89,53 @@ local function KeyToItemID(key)
     id = key:match("^g:(%d+):") or key:match("^gr:(%d+):")
     if id then return tonumber(id) end
 
+    return nil
+end
+
+local function SuffixLabel(index)
+    local n = tonumber(index)
+    local labels = Auctionator and Auctionator.Utilities and Auctionator.Utilities.SuffixLabels
+    if n and type(labels) == "table" and type(labels[n]) == "string" then
+        return labels[n]
+    end
+    return n and ("suffix " .. tostring(n)) or nil
+end
+
+local function SuffixLabelForKey(key)
+    if type(key) ~= "string" then return nil end
+    local suffixIndex = key:match("^gr:%d+:([^:]+)")
+    return SuffixLabel(suffixIndex)
+end
+
+local function DisplayName(itemID, key)
+    local meta = itemMeta[itemID] or (itemID and FetchItemMeta(itemID))
+    local base = meta and meta.name
+    local suffix = SuffixLabelForKey(key)
+    if base and suffix then
+        return base .. " " .. suffix
+    end
+    return base or suffix or (type(key) == "string" and key) or tostring(itemID)
+end
+
+local function FindKeyForItem(itemID)
+    itemID = tonumber(itemID)
+    if not itemID then return nil end
+    if itemKey[tostring(itemID)] then return itemKey[tostring(itemID)] end
+    for _, entry in ipairs(indexEntries) do
+        if entry.itemID == itemID then
+            return entry.key
+        end
+    end
+    return nil
+end
+
+local function FindEntry(keyOrID)
+    if type(keyOrID) == "number" then
+        keyOrID = FindKeyForItem(keyOrID) or keyOrID
+    end
+    for _, entry in ipairs(indexEntries) do
+        if entry.key == keyOrID then return entry end
+    end
     return nil
 end
 
@@ -243,9 +292,11 @@ end
 
 local FormatMoney = Util.FormatMoney
 
+local COPPER_HIDE_THRESHOLD = 1 * 10000 -- hide copper only for items worth more than 1g
+
 local function FormatPrice(price)
     if type(price) ~= "number" then return "|cff9d9d9d--|r" end
-    return FormatMoney(price)
+    return FormatMoney(price, price > COPPER_HIDE_THRESHOLD)
 end
 
 local function FormatCount(count)
@@ -651,6 +702,8 @@ local function CreateDetailPage()
     detailBack:SetScript("OnClick", function()
         detailMode = false
         selectedItemID = nil
+        selectedDBKey = nil
+        selectedName = nil
         detailFrame:Hide()
         searchFrame:Show()
         statusLabel:Show()
@@ -925,9 +978,10 @@ RefreshDetail = function()
 
     local meta = itemMeta[selectedItemID]
     detailIcon:SetTexture((meta and meta.icon) or Util.DEFAULT_ICON)
-    detailName:SetText(meta and ColorName(meta.name, meta.quality) or ("Item " .. tostring(selectedItemID)))
+    local shownName = selectedName or DisplayName(selectedItemID, selectedDBKey)
+    detailName:SetText(ColorName(shownName, meta and meta.quality))
 
-    local dbKey = itemKey[selectedItemID]
+    local dbKey = selectedDBKey or itemKey[tostring(selectedItemID)] or FindKeyForItem(selectedItemID)
     local info = dbKey and GetItemPriceInfo(dbKey)
     if info then
         detailStats.recent:SetText("|cff9d9d9dRecent:|r " .. FormatPrice(info.value))
@@ -946,10 +1000,18 @@ RefreshDetail = function()
     DrawCountGraph(history)
 end
 
-ShowDetail = function(itemID)
-    if not itemID or not detailFrame then return end
+ShowDetail = function(itemIDOrKey)
+    if not itemIDOrKey or not detailFrame then return end
+
+    local entry = FindEntry(itemIDOrKey)
+    local key = type(itemIDOrKey) == "string" and itemIDOrKey
+        or (entry and entry.key) or FindKeyForItem(itemIDOrKey)
+    local itemID = (entry and entry.itemID) or KeyToItemID(key) or tonumber(itemIDOrKey)
+    if not itemID then return end
 
     selectedItemID = itemID
+    selectedDBKey = key or tostring(itemID)
+    selectedName = (entry and entry.name) or DisplayName(itemID, selectedDBKey)
     detailMode = true
     searchFrame:Hide()
     statusLabel:Hide()
@@ -1009,7 +1071,7 @@ local function CreateRow(parent, index)
             pcall(ChatEdit_InsertLink, meta.link)
             return
         end
-        ShowDetail(self.itemID)
+        ShowDetail(self.dbKey or self.itemID)
     end)
 
     row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -((index - 1) * ROW_HEIGHT))
@@ -1029,16 +1091,18 @@ local function ShowResults(results, totalMatches)
     for index = 1, MAX_RESULTS do
         local row = rowPool.rows[index]
         if index <= resultCount then
-            local itemID = results[index]
+            local entry = results[index]
+            local itemID = entry.itemID
             local meta = itemMeta[itemID]
-            local info = itemID and GetItemPriceInfo(itemKey[itemID])
+            local info = GetItemPriceInfo(itemKey[entry.key])
 
             row = row or rowPool:Get(index)
             row.itemID = itemID
+            row.dbKey = entry.key
             row.icon:SetTexture((meta and meta.icon) or Util.DEFAULT_ICON)
             row.icon:SetAlpha(1)
             row.icon:Show()
-            row.name:SetText(meta and ColorName(meta.name, meta.quality) or "Unknown item")
+            row.name:SetText(ColorName(entry.name or DisplayName(itemID, entry.key), meta and meta.quality))
 
             if info then
                 SetLabel(row.value, "Value", info.value)
@@ -1055,6 +1119,7 @@ local function ShowResults(results, totalMatches)
             row:Show()
         elseif row then
             row.itemID = nil
+            row.dbKey = nil
             row:Hide()
         end
     end
@@ -1084,6 +1149,7 @@ end
 local function ClearResults()
     rowPool:HideAll(function(row)
         row.itemID = nil
+        row.dbKey = nil
     end)
     resultCount = 0
     if content then content:SetHeight(1) end
@@ -1106,11 +1172,9 @@ RunSearch = function()
     if indexDirty then BuildIndex() end
 
     local matches = {}
-    for index = 1, #indexIDs do
-        local itemID = indexIDs[index]
-        local meta = itemMeta[itemID]
-        if meta and meta.nameLower then
-            local name = meta.nameLower
+    for _, entry in ipairs(indexEntries) do
+        local name = entry.nameLower
+        if name then
             local rank
             if name == query then
                 rank = 1
@@ -1121,7 +1185,7 @@ RunSearch = function()
             end
             if rank then
                 matches[#matches + 1] = {
-                    itemID = itemID,
+                    entry = entry,
                     rank = rank,
                     name = name,
                 }
@@ -1135,12 +1199,13 @@ RunSearch = function()
     table.sort(matches, function(a, b)
         if a.rank ~= b.rank then return a.rank < b.rank end
         if a.name ~= b.name then return a.name < b.name end
-        return a.itemID < b.itemID
+        if a.entry.itemID ~= b.entry.itemID then return a.entry.itemID < b.entry.itemID end
+        return a.entry.key < b.entry.key
     end)
 
     local results = {}
     for index = 1, math.min(#matches, MAX_RESULTS) do
-        results[#results + 1] = matches[index].itemID
+        results[#results + 1] = matches[index].entry
     end
 
     ShowResults(results, #matches)
@@ -1205,8 +1270,8 @@ end
 BuildIndex = function()
     indexDirty = false
 
-    indexIDs = {}
-    indexSeen = {}
+    indexEntries = {}
+    indexSeenItem = {}
     itemKey = {}
     itemKeyScore = {}
     resolveQueue = {}
@@ -1216,12 +1281,12 @@ BuildIndex = function()
     local db = GetPriceDB()
     if type(db) ~= "table" then return end
 
-    for key, entry in pairs(db) do
-        local itemID = KeyToItemID(key)
+    for rawKey, entry in pairs(db) do
+        local key = tostring(rawKey)
+        local itemID = KeyToItemID(rawKey)
         if itemID then
-            if not indexSeen[itemID] then
-                indexSeen[itemID] = true
-                indexIDs[#indexIDs + 1] = itemID
+            if not indexSeenItem[itemID] then
+                indexSeenItem[itemID] = true
                 if not itemMeta[itemID] then
                     resolveQueue[#resolveQueue + 1] = itemID
                 end
@@ -1233,10 +1298,20 @@ BuildIndex = function()
             end
             if key == tostring(itemID) then score = score + 100000 end
 
-            if not itemKey[itemID] or score > (itemKeyScore[itemID] or -1) then
-                itemKey[itemID] = key
-                itemKeyScore[itemID] = score
+            if not itemKey[key] or score > (itemKeyScore[key] or -1) then
+                itemKey[key] = key
+                itemKeyScore[key] = score
             end
+
+            -- One list entry per Auctionator DB key. Suffixed random-enchant
+            -- items such as "X of the Eagle" are not merged with base X.
+            local name = DisplayName(itemID, key)
+            indexEntries[#indexEntries + 1] = {
+                key = key,
+                itemID = itemID,
+                name = name,
+                nameLower = name:lower(),
+            }
         end
     end
 end
@@ -1299,7 +1374,7 @@ local function QueueItemForResolve(itemID)
     if type(itemID) ~= "number" then return end
     -- Also requeue items that are in the price index but still unresolved;
     -- GET_ITEM_INFO_RECEIVED is how a failed first lookup gets retried.
-    if itemMeta[itemID] or not indexSeen[itemID] then return end
+    if itemMeta[itemID] or not indexSeenItem[itemID] then return end
     resolveQueue[#resolveQueue + 1] = itemID
 end
 
@@ -1345,18 +1420,22 @@ local function OpenItem(itemID)
     end
 
     if indexDirty then BuildIndex() end
-    if not itemKey[itemID] and not itemMeta[itemID] then
+    local key = FindKeyForItem(itemID)
+    if not key and not itemMeta[itemID] then
         FetchItemMeta(itemID)
     end
 
-    if itemKey[itemID] then
-        ShowDetail(itemID)
+    key = FindKeyForItem(itemID)
+    if key then
+        ShowDetail(key)
         return true
     end
 
     local meta = itemMeta[itemID] or FetchItemMeta(itemID)
     detailMode = false
     selectedItemID = nil
+    selectedDBKey = nil
+    selectedName = nil
     if detailFrame then detailFrame:Hide() end
     if searchFrame then searchFrame:Show() end
     if statusLabel then statusLabel:Show() end

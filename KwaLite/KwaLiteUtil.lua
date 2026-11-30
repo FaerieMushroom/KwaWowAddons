@@ -157,8 +157,12 @@ local function CoinTextureString(copper)
 end
 
 -- Format copper as a coin string, preferring the client's texture markup.
-function Util.FormatMoney(copper)
+-- `hideCopper` omits the copper component (for compact large-value displays).
+function Util.FormatMoney(copper, hideCopper)
     copper = math.floor(tonumber(copper) or 0)
+    if hideCopper then
+        copper = copper - (copper % 100)
+    end
 
     local text = CoinTextureString(copper)
     if text then return text end
@@ -169,7 +173,9 @@ function Util.FormatMoney(copper)
     local parts = {}
     if gold > 0 then parts[#parts + 1] = gold .. "g" end
     if silver > 0 then parts[#parts + 1] = silver .. "s" end
-    if cop > 0 or #parts == 0 then parts[#parts + 1] = cop .. "c" end
+    if (not hideCopper and (cop > 0 or #parts == 0)) or #parts == 0 then
+        parts[#parts + 1] = cop .. "c"
+    end
     return table.concat(parts, " ")
 end
 

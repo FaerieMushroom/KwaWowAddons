@@ -34,4 +34,5 @@ This addon is optional: it only registers itself when **Auctionator** is install
 
 - The item index is built from Auctionator's price database and cached for the session, then resolved in small chunks so searching stays responsive.
 - Only items with prices in Auctionator's database are searchable.
+- Each Auctionator DB key is separate: random-enchant suffix variants such as `X of the Eagle` are not merged with base `X` or with other suffixes.
 - Auctionator is not bundled; install it separately.
