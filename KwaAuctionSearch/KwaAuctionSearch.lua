@@ -11,7 +11,6 @@ end
 
 local Util = KwaLite.Util
 local SafeCall = Util.SafeCall
-local RequestItemData = Util.RequestItemData
 local ColorName = Util.ColorName
 
 local function FetchItemMeta(itemID)
@@ -32,6 +31,7 @@ local searchBox
 local placeholder
 local updatePlaceholder
 local statusLabel
+local loadingBar
 local scroll
 local content
 local rowPool
@@ -54,17 +54,22 @@ local countGraphPoints = {}
 local HideGraphHover
 local selectedItemID
 local selectedDBKey
-local selectedName
 local detailMode = false
 
 local itemMeta = {}
-local itemKey = {}
+-- Preferred Auctionator DB key per item ID (used by OpenItem).
+local itemKeyByID = {}
 local itemKeyScore = {}
+-- One entry per Auctionator DB key, so suffix variants stay separate.
 local indexEntries = {}
+local indexEntryByKey = {}
+local entriesByItemID = {}
 local indexSeenItem = {}
 local resolveQueue = {}
 local resolveHead = 1
+local resolveTotal = 0
 local indexDirty = true
+local indexLoaded = false
 local currentQuery = ""
 local resultCount = 0
 local searchToken = 0
@@ -108,35 +113,37 @@ local function SuffixLabelForKey(key)
 end
 
 local function DisplayName(itemID, key)
-    local meta = itemMeta[itemID] or (itemID and FetchItemMeta(itemID))
+    local meta = itemID and itemMeta[itemID]
     local base = meta and meta.name
     local suffix = SuffixLabelForKey(key)
     if base and suffix then
         return base .. " " .. suffix
     end
-    return base or suffix or (type(key) == "string" and key) or tostring(itemID)
+    return base or suffix or (key ~= nil and tostring(key)) or tostring(itemID)
+end
+
+-- Item data arrives asynchronously, so an entry's name is refreshed once its
+-- metadata resolves. Every suffix entry for the item shares the same base name.
+local function UpdateEntryNames(itemID)
+    local entries = entriesByItemID[itemID]
+    if not entries then return end
+    for _, entry in ipairs(entries) do
+        local name = DisplayName(itemID, entry.key)
+        entry.name = name
+        entry.nameLower = name:lower()
+    end
 end
 
 local function FindKeyForItem(itemID)
-    itemID = tonumber(itemID)
-    if not itemID then return nil end
-    if itemKey[tostring(itemID)] then return itemKey[tostring(itemID)] end
-    for _, entry in ipairs(indexEntries) do
-        if entry.itemID == itemID then
-            return entry.key
-        end
-    end
-    return nil
+    return itemKeyByID[tonumber(itemID)]
 end
 
 local function FindEntry(keyOrID)
     if type(keyOrID) == "number" then
-        keyOrID = FindKeyForItem(keyOrID) or keyOrID
+        keyOrID = FindKeyForItem(keyOrID)
     end
-    for _, entry in ipairs(indexEntries) do
-        if entry.key == keyOrID then return entry end
-    end
-    return nil
+    if keyOrID == nil then return nil end
+    return indexEntryByKey[tostring(keyOrID)]
 end
 
 local function GetPriceDB()
@@ -156,6 +163,48 @@ local function GetPriceDB()
     end
 
     return nil
+end
+
+-- Loading progress is shown for two phases: waiting for Auctionator's price
+-- database to be available, then resolving item names in small chunks.
+local function GetLoadingProgress()
+    if type(GetPriceDB()) ~= "table" then
+        return "database"
+    end
+
+    local total = resolveTotal
+    local done = math.min(resolveHead - 1, total)
+    if total > 0 and done < total then
+        return "items", done / total
+    end
+
+    return nil
+end
+
+local function UpdateLoadingBar()
+    if not loadingBar then return end
+    if detailMode then
+        loadingBar:Hide()
+        return
+    end
+
+    local state, progress = GetLoadingProgress()
+    if not state then
+        loadingBar.indeterminate = false
+        loadingBar:Hide()
+        return
+    end
+
+    loadingBar:Show()
+    loadingBar.indeterminate = state == "database"
+    if loadingBar.indeterminate then return end
+
+    local width = loadingBar:GetWidth()
+    if not width or width < 1 then
+        width = (panel and panel:GetWidth()) or 260
+    end
+    loadingBar.phase = nil
+    loadingBar.fill:SetWidth(math.max(6, width * math.max(0, math.min(1, progress or 0))))
 end
 
 local function GetMeanDays()
@@ -703,7 +752,6 @@ local function CreateDetailPage()
         detailMode = false
         selectedItemID = nil
         selectedDBKey = nil
-        selectedName = nil
         detailFrame:Hide()
         searchFrame:Show()
         statusLabel:Show()
@@ -978,10 +1026,9 @@ RefreshDetail = function()
 
     local meta = itemMeta[selectedItemID]
     detailIcon:SetTexture((meta and meta.icon) or Util.DEFAULT_ICON)
-    local shownName = selectedName or DisplayName(selectedItemID, selectedDBKey)
-    detailName:SetText(ColorName(shownName, meta and meta.quality))
+    detailName:SetText(ColorName(DisplayName(selectedItemID, selectedDBKey), meta and meta.quality))
 
-    local dbKey = selectedDBKey or itemKey[tostring(selectedItemID)] or FindKeyForItem(selectedItemID)
+    local dbKey = selectedDBKey or FindKeyForItem(selectedItemID)
     local info = dbKey and GetItemPriceInfo(dbKey)
     if info then
         detailStats.recent:SetText("|cff9d9d9dRecent:|r " .. FormatPrice(info.value))
@@ -1004,15 +1051,23 @@ ShowDetail = function(itemIDOrKey)
     if not itemIDOrKey or not detailFrame then return end
 
     local entry = FindEntry(itemIDOrKey)
-    local key = type(itemIDOrKey) == "string" and itemIDOrKey
-        or (entry and entry.key) or FindKeyForItem(itemIDOrKey)
+    local key = (entry and entry.key) or FindKeyForItem(itemIDOrKey)
     local itemID = (entry and entry.itemID) or KeyToItemID(key) or tonumber(itemIDOrKey)
     if not itemID then return end
 
+    local meta = itemMeta[itemID]
+    if not meta then
+        meta = FetchItemMeta(itemID)
+        if meta then
+            itemMeta[itemID] = meta
+            UpdateEntryNames(itemID)
+        end
+    end
+
     selectedItemID = itemID
     selectedDBKey = key or tostring(itemID)
-    selectedName = (entry and entry.name) or DisplayName(itemID, selectedDBKey)
     detailMode = true
+    if loadingBar then loadingBar:Hide() end
     searchFrame:Hide()
     statusLabel:Hide()
     scroll:Hide()
@@ -1052,18 +1107,7 @@ local function CreateRow(parent, index)
     row.high:SetJustifyH("RIGHT")
     row.high:SetWordWrap(false)
 
-    row:SetScript("OnEnter", function(self)
-        if not self.itemID then return end
-        local meta = itemMeta[self.itemID]
-        Util.ShowItemTooltip(self, self.itemID, meta and meta.link)
-        GameTooltip:Show()
-    end)
-
-    row:SetScript("OnLeave", function()
-        Util.HideTooltip()
-    end)
-
-    row:SetScript("OnClick", function(self)
+    local function ActivateRow(self)
         if not self.itemID then return end
         local meta = itemMeta[self.itemID]
         if IsShiftKeyDown and IsShiftKeyDown() and meta and meta.link
@@ -1072,6 +1116,27 @@ local function CreateRow(parent, index)
             return
         end
         ShowDetail(self.dbKey or self.itemID)
+    end
+
+    row:SetScript("OnClick", ActivateRow)
+
+    -- Only the icon shows the item tooltip. It is anchored to the left so it
+    -- opens away from the KwaLite window instead of covering the result list.
+    row.iconButton = CreateFrame("Button", nil, row)
+    row.iconButton:SetSize(30, 30)
+    row.iconButton:SetPoint("TOPLEFT", row, "TOPLEFT", 2, -2)
+    row.iconButton:SetFrameLevel(row:GetFrameLevel() + 1)
+    row.iconButton:SetScript("OnEnter", function(self)
+        if not row.itemID then return end
+        local meta = itemMeta[row.itemID]
+        Util.ShowItemTooltip(self, row.itemID, meta and meta.link, "ANCHOR_LEFT")
+        GameTooltip:Show()
+    end)
+    row.iconButton:SetScript("OnLeave", function()
+        Util.HideTooltip()
+    end)
+    row.iconButton:SetScript("OnClick", function()
+        ActivateRow(row)
     end)
 
     row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -((index - 1) * ROW_HEIGHT))
@@ -1084,9 +1149,11 @@ rowPool = Util.CreateRowPool(function(index)
     return CreateRow(content, index)
 end)
 
-local function ShowResults(results, totalMatches)
+local function ShowResults(results, totalMatches, keepScroll)
     resultCount = #results
     totalMatches = totalMatches or resultCount
+
+    local scrollValue = keepScroll and scroll and scroll:GetVerticalScroll() or nil
 
     for index = 1, MAX_RESULTS do
         local row = rowPool.rows[index]
@@ -1094,7 +1161,7 @@ local function ShowResults(results, totalMatches)
             local entry = results[index]
             local itemID = entry.itemID
             local meta = itemMeta[itemID]
-            local info = GetItemPriceInfo(itemKey[entry.key])
+            local info = GetItemPriceInfo(entry.key)
 
             row = row or rowPool:Get(index)
             row.itemID = itemID
@@ -1127,13 +1194,15 @@ local function ShowResults(results, totalMatches)
     UpdateContentWidth()
     content:SetHeight(math.max(1, resultCount * ROW_HEIGHT))
 
-    if resolveHead <= #resolveQueue then
+    local loadingState, loadingProgress = GetLoadingProgress()
+    if loadingState == "items" then
         -- Item names are still loading. Say so instead of letting the list look
         -- complete (and possibly empty) while later items can still match.
+        local percent = math.floor((loadingProgress or 0) * 100 + 0.5)
         if resultCount >= MAX_RESULTS then
-            statusLabel:SetText("|cff9d9d9dSearching... showing first " .. MAX_RESULTS .. " so far|r")
+            statusLabel:SetText("|cff9d9d9dSearching... " .. percent .. "% - showing first " .. MAX_RESULTS .. " so far|r")
         else
-            statusLabel:SetText("|cff9d9d9dSearching items... " .. resultCount .. " found so far|r")
+            statusLabel:SetText("|cff9d9d9dSearching items... " .. percent .. "% - " .. resultCount .. " found so far|r")
         end
     elseif resultCount == 0 then
         statusLabel:SetText("|cff9d9d9dNo matching items with Auctionator prices|r")
@@ -1143,7 +1212,12 @@ local function ShowResults(results, totalMatches)
         statusLabel:SetText("|cff9d9d9d" .. resultCount .. " result" .. (resultCount == 1 and "" or "s") .. "|r")
     end
 
-    if scroll then scroll:SetVerticalScroll(0) end
+    -- Keep the user's scroll position while names resolve in the background;
+    -- only a new query should jump back to the top.
+    if scroll then
+        scroll:SetVerticalScroll(scrollValue or 0)
+    end
+    UpdateLoadingBar()
 end
 
 local function ClearResults()
@@ -1155,7 +1229,7 @@ local function ClearResults()
     if content then content:SetHeight(1) end
 end
 
-RunSearch = function()
+RunSearch = function(keepScroll)
     if not panel or not searchBox or not content then return end
 
     local query = searchBox:GetText() or ""
@@ -1165,7 +1239,15 @@ RunSearch = function()
     if query == "" then
         ClearResults()
         statusLabel:SetText("|cff9d9d9dType to search Auctionator prices|r")
-        if scroll then scroll:SetVerticalScroll(0) end
+        if scroll and not keepScroll then scroll:SetVerticalScroll(0) end
+        UpdateLoadingBar()
+        return
+    end
+
+    if type(GetPriceDB()) ~= "table" then
+        ClearResults()
+        statusLabel:SetText("|cff9d9d9dLoading Auctionator price database...|r")
+        UpdateLoadingBar()
         return
     end
 
@@ -1200,7 +1282,7 @@ RunSearch = function()
         if a.rank ~= b.rank then return a.rank < b.rank end
         if a.name ~= b.name then return a.name < b.name end
         if a.entry.itemID ~= b.entry.itemID then return a.entry.itemID < b.entry.itemID end
-        return a.entry.key < b.entry.key
+        return tostring(a.entry.key) < tostring(b.entry.key)
     end)
 
     local results = {}
@@ -1208,7 +1290,7 @@ RunSearch = function()
         results[#results + 1] = matches[index].entry
     end
 
-    ShowResults(results, #matches)
+    ShowResults(results, #matches, keepScroll)
 end
 
 local function ScheduleSearch()
@@ -1244,15 +1326,40 @@ CreatePanel = function(parent)
     statusLabel:SetJustifyH("LEFT")
     statusLabel:SetText("|cff9d9d9dType to search Auctionator prices|r")
 
+    loadingBar = CreateFrame("Frame", nil, panel)
+    loadingBar:SetPoint("TOPLEFT", panel, "TOPLEFT", 1, -37)
+    loadingBar:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -13, -37)
+    loadingBar:SetHeight(3)
+    loadingBar:SetFrameLevel(panel:GetFrameLevel() + 1)
+    loadingBar.bg = loadingBar:CreateTexture(nil, "BACKGROUND")
+    loadingBar.bg:SetAllPoints()
+    loadingBar.bg:SetColorTexture(0.15, 0.15, 0.18, 0.9)
+    loadingBar.fill = loadingBar:CreateTexture(nil, "ARTWORK")
+    loadingBar.fill:SetPoint("LEFT")
+    loadingBar.fill:SetHeight(3)
+    loadingBar.fill:SetColorTexture(0.35, 0.65, 1, 1)
+    loadingBar.fill:SetWidth(0)
+    loadingBar:Hide()
+    loadingBar:SetScript("OnUpdate", function(self, elapsed)
+        if not self.indeterminate then return end
+        -- Auctionator's database is not open yet: show a small pulse instead
+        -- of pretending to know a percentage.
+        self.phase = ((self.phase or 0) + (elapsed or 0) * 2) % (math.pi * 2)
+        local width = self:GetWidth()
+        if width < 1 then width = 260 end
+        local fraction = (math.sin(self.phase) + 1) * 0.5
+        self.fill:SetWidth(math.max(8, width * (0.15 + 0.25 * fraction)))
+    end)
+
     scroll, content = Util.CreateScrollPanel(panel, { top = 41 })
 
     CreateDetailPage()
 
     panel:SetScript("OnShow", function()
-        -- Rebuild on each open so items that were not in the local item cache
-        -- last time can be resolved and appear in search results.
-        indexDirty = true
-        BuildIndex()
+        -- The index is kept for the session once built, and it keeps resolving
+        -- item names while the panel is closed. Only rebuild when the price
+        -- database or login state actually changed.
+        if indexDirty then BuildIndex() end
         UpdateContentWidth()
         if detailMode and selectedItemID then
             RefreshDetail()
@@ -1260,6 +1367,7 @@ CreatePanel = function(parent)
             RunSearch()
         else
             updatePlaceholder()
+            UpdateLoadingBar()
         end
     end)
 
@@ -1271,20 +1379,32 @@ BuildIndex = function()
     indexDirty = false
 
     indexEntries = {}
+    indexEntryByKey = {}
+    entriesByItemID = {}
     indexSeenItem = {}
-    itemKey = {}
+    itemKeyByID = {}
     itemKeyScore = {}
     resolveQueue = {}
     resolveHead = 1
+    resolveTotal = 0
     needsResolveRefresh = false
 
     local db = GetPriceDB()
-    if type(db) ~= "table" then return end
+    if type(db) ~= "table" then
+        -- Keep the request pending so the next open or DB update retries.
+        indexDirty = true
+        UpdateLoadingBar()
+        return
+    end
 
-    for rawKey, entry in pairs(db) do
-        local key = tostring(rawKey)
+    indexLoaded = true
+
+    for rawKey, priceData in pairs(db) do
+        local keyString = tostring(rawKey)
         local itemID = KeyToItemID(rawKey)
-        if itemID then
+        -- A number key and an equivalent string key can both exist, so dedupe
+        -- on the normalized key rather than trusting the DB's key type.
+        if itemID and not indexEntryByKey[keyString] then
             if not indexSeenItem[itemID] then
                 indexSeenItem[itemID] = true
                 if not itemMeta[itemID] then
@@ -1293,60 +1413,106 @@ BuildIndex = function()
             end
 
             local score = 0
-            if type(entry) == "table" and type(entry.h) == "table" then
-                for _ in pairs(entry.h) do score = score + 1 end
+            if type(priceData) == "table" and type(priceData.h) == "table" then
+                for _ in pairs(priceData.h) do score = score + 1 end
             end
-            if key == tostring(itemID) then score = score + 100000 end
+            if keyString == tostring(itemID) then score = score + 100000 end
 
-            if not itemKey[key] or score > (itemKeyScore[key] or -1) then
-                itemKey[key] = key
-                itemKeyScore[key] = score
+            if not itemKeyByID[itemID] or score > (itemKeyScore[itemID] or -1) then
+                itemKeyByID[itemID] = rawKey
+                itemKeyScore[itemID] = score
             end
 
             -- One list entry per Auctionator DB key. Suffixed random-enchant
             -- items such as "X of the Eagle" are not merged with base X.
-            local name = DisplayName(itemID, key)
-            indexEntries[#indexEntries + 1] = {
-                key = key,
+            local indexEntry = {
+                key = rawKey,
                 itemID = itemID,
-                name = name,
-                nameLower = name:lower(),
             }
+            local name = DisplayName(itemID, rawKey)
+            indexEntry.name = name
+            indexEntry.nameLower = name:lower()
+
+            indexEntries[#indexEntries + 1] = indexEntry
+            indexEntryByKey[keyString] = indexEntry
+
+            local itemEntries = entriesByItemID[itemID]
+            if not itemEntries then
+                itemEntries = {}
+                entriesByItemID[itemID] = itemEntries
+            end
+            itemEntries[#itemEntries + 1] = indexEntry
         end
     end
+
+    resolveTotal = #resolveQueue
+    UpdateLoadingBar()
+end
+
+local missingBatch = {}
+local itemLoader = Util.CreateItemLoader({
+    -- Only a couple of item-data requests per frame. Flooding the client with
+    -- thousands of requests is what made the old loader appear to stall.
+    budget = 2,
+    retryInterval = 3,
+    maxAttempts = 2,
+    isReady = function(itemID)
+        return itemMeta[itemID] ~= nil
+    end,
+})
+
+local function ResolveLoadedItem(itemID)
+    if type(itemID) ~= "number" or itemMeta[itemID] or not indexSeenItem[itemID] then
+        return
+    end
+
+    local meta = FetchItemMeta(itemID)
+    if not meta then return end
+
+    itemMeta[itemID] = meta
+    UpdateEntryNames(itemID)
+    needsResolveRefresh = true
 end
 
 local resolver = CreateFrame("Frame")
 
 resolver:SetScript("OnUpdate", function(_, elapsed)
-    if resolveHead > #resolveQueue then return end
+    local scanning = resolveHead <= #resolveQueue
+    if not scanning and not needsResolveRefresh then return end
 
     resolver.elapsed = (resolver.elapsed or 0) + (elapsed or 0)
     if resolver.elapsed < RESOLVE_INTERVAL then return end
     resolver.elapsed = 0
 
-    local processed = 0
-    local selectedResolved = false
-    while resolveHead <= #resolveQueue and processed < RESOLVE_CHUNK do
-        local itemID = resolveQueue[resolveHead]
-        resolveHead = resolveHead + 1
-        processed = processed + 1
+    if scanning then
+        local processed = 0
+        while resolveHead <= #resolveQueue and processed < RESOLVE_CHUNK do
+            local itemID = resolveQueue[resolveHead]
+            resolveHead = resolveHead + 1
+            processed = processed + 1
 
-        if not itemMeta[itemID] then
-            local meta = FetchItemMeta(itemID)
-            if meta then
-                itemMeta[itemID] = meta
-                needsResolveRefresh = true
-                if detailMode and itemID == selectedItemID then
-                    selectedResolved = true
+            if not itemMeta[itemID] then
+                -- Only take names the client already has cached here. Missing
+                -- item data is queued for the throttled loader below, so the
+                -- scan itself always finishes at a steady rate.
+                local meta = FetchItemMeta(itemID)
+                if meta then
+                    itemMeta[itemID] = meta
+                    UpdateEntryNames(itemID)
+                    needsResolveRefresh = true
+                else
+                    missingBatch[#missingBatch + 1] = itemID
                 end
-            else
-                -- The client does not always load item data just by calling
-                -- GetItemInfo. Ask for it explicitly; GET_ITEM_INFO_RECEIVED
-                -- will queue the item again once the data arrives.
-                RequestItemData(itemID)
             end
         end
+
+        if #missingBatch > 0 then
+            itemLoader:AddItems(missingBatch)
+            itemLoader:Start()
+            missingBatch = {}
+        end
+
+        UpdateLoadingBar()
     end
 
     -- Refresh after every resolved chunk, not just when the whole queue is
@@ -1357,41 +1523,40 @@ resolver:SetScript("OnUpdate", function(_, elapsed)
         needsResolveRefresh = false
         if panel and panel:IsShown() then
             if detailMode and selectedItemID then
-                if selectedResolved then RefreshDetail() end
+                if itemMeta[selectedItemID] then RefreshDetail() end
             elseif currentQuery ~= "" then
-                RunSearch()
+                -- Keep the scroll position; resolving must not yank the list
+                -- back to the top while the user is reading it.
+                RunSearch(true)
             end
         end
     end
 
-    if resolveHead > #resolveQueue then
+    if scanning and resolveHead > #resolveQueue then
         resolveQueue = {}
         resolveHead = 1
+        resolveTotal = 0
+        UpdateLoadingBar()
     end
 end)
-
-local function QueueItemForResolve(itemID)
-    if type(itemID) ~= "number" then return end
-    -- Also requeue items that are in the price index but still unresolved;
-    -- GET_ITEM_INFO_RECEIVED is how a failed first lookup gets retried.
-    if itemMeta[itemID] or not indexSeenItem[itemID] then return end
-    resolveQueue[#resolveQueue + 1] = itemID
-end
 
 resolver:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 resolver:RegisterEvent("ITEM_DATA_LOAD_RESULT")
 resolver:RegisterEvent("PLAYER_LOGIN")
 resolver:SetScript("OnEvent", function(_, event, arg1)
     if event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
-        QueueItemForResolve(arg1)
+        ResolveLoadedItem(arg1)
     elseif event == "PLAYER_LOGIN" then
         indexDirty = true
+        -- Only keep an already-loaded index current. The first build is still
+        -- lazy, so the plugin uses no index memory until it is opened once.
+        if indexLoaded then BuildIndex() end
         if panel and panel:IsShown() then
-            BuildIndex()
+            if indexDirty then BuildIndex() end
             if detailMode and selectedItemID then
                 RefreshDetail()
             elseif currentQuery ~= "" then
-                RunSearch()
+                RunSearch(true)
             end
         end
     end
@@ -1400,12 +1565,13 @@ end)
 -- Auctionator fires this after a scan or after its price database changes.
 pcall(Auctionator.API.v1.RegisterForDBUpdate, "KwaAuctionSearch", function()
     indexDirty = true
+    if indexLoaded then BuildIndex() end
     if panel and panel:IsShown() then
-        BuildIndex()
+        if indexDirty then BuildIndex() end
         if detailMode and selectedItemID then
             RefreshDetail()
         elseif currentQuery ~= "" then
-            RunSearch()
+            RunSearch(true)
         end
     end
 end)
@@ -1420,22 +1586,25 @@ local function OpenItem(itemID)
     end
 
     if indexDirty then BuildIndex() end
-    local key = FindKeyForItem(itemID)
-    if not key and not itemMeta[itemID] then
-        FetchItemMeta(itemID)
+
+    local meta = itemMeta[itemID]
+    if not meta then
+        meta = FetchItemMeta(itemID)
+        if meta then
+            itemMeta[itemID] = meta
+            UpdateEntryNames(itemID)
+        end
     end
 
-    key = FindKeyForItem(itemID)
+    local key = FindKeyForItem(itemID)
     if key then
         ShowDetail(key)
         return true
     end
 
-    local meta = itemMeta[itemID] or FetchItemMeta(itemID)
     detailMode = false
     selectedItemID = nil
     selectedDBKey = nil
-    selectedName = nil
     if detailFrame then detailFrame:Hide() end
     if searchFrame then searchFrame:Show() end
     if statusLabel then statusLabel:Show() end

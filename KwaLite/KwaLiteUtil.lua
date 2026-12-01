@@ -173,7 +173,9 @@ function Util.FormatMoney(copper, hideCopper)
     local parts = {}
     if gold > 0 then parts[#parts + 1] = gold .. "g" end
     if silver > 0 then parts[#parts + 1] = silver .. "s" end
-    if (not hideCopper and (cop > 0 or #parts == 0)) or #parts == 0 then
+    if #parts == 0 then
+        parts[1] = cop .. "c"
+    elseif not hideCopper and cop > 0 then
         parts[#parts + 1] = cop .. "c"
     end
     return table.concat(parts, " ")
@@ -237,11 +239,16 @@ function Util.FitContentWidth(scroll, content, panel, padding, fallbackWidth)
 end
 
 -- Show the native item tooltip on owner. Returns true when the client rendered
--- a real item tooltip. Callers add their own extra lines afterwards.
-function Util.ShowItemTooltip(owner, itemID, link)
+-- a real item tooltip. `anchor` defaults to ANCHOR_RIGHT; pass ANCHOR_LEFT to
+-- open away from a window docked on the right. Callers add their own extra
+-- lines afterwards.
+function Util.ShowItemTooltip(owner, itemID, link, anchor)
     if not (GameTooltip and owner) then return false end
 
-    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:SetOwner(owner, anchor or "ANCHOR_RIGHT")
+    if GameTooltip.SetClampedToScreen then
+        pcall(GameTooltip.SetClampedToScreen, GameTooltip, true)
+    end
     GameTooltip:ClearLines()
 
     local shown = false

@@ -43,7 +43,7 @@ should use it instead of copying helpers. It provides:
 - `Util.MatchesFilter(parsed, values)` – evaluates a parsed query against a values table (`values.nameLower` plus one key per field).
 - `Util.CreateRowPool(createRow)` – sequential row pool; `Get(index)` creates on demand, `Trim(count[, onHide])` hides extra rows.
 - `Util.CreateItemRow(parent, options)` – shared Button row with highlight/icon/name; caller adds extra columns or scripts.
-- `Util.ShowItemTooltip(owner, id, link)` / `Util.HideTooltip()`.
+- `Util.ShowItemTooltip(owner, id, link[, anchor])` / `Util.HideTooltip()` – `anchor` defaults to `ANCHOR_RIGHT`; pass `ANCHOR_LEFT` for windows docked on the right.
 
 ```lua
 local Util = KwaLite.Util
