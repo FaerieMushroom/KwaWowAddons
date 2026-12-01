@@ -328,9 +328,9 @@ local function LayoutChrome()
     if expandButton then
         expandButton:ClearAllPoints()
         if leftSide then
-            expandButton:SetPoint("LEFT", titleBar, "LEFT", 4, 0)
+            expandButton:SetPoint("TOPLEFT", titleBar, "TOPLEFT", 4, -2)
         else
-            expandButton:SetPoint("RIGHT", titleBar, "RIGHT", -4, 0)
+            expandButton:SetPoint("TOPRIGHT", titleBar, "TOPRIGHT", -4, -2)
         end
     end
 end
@@ -381,7 +381,19 @@ local function LayoutMinimized()
     if width < MINIMIZED_MIN_WIDTH then width = MINIMIZED_MIN_WIDTH end
     local maxWidth = (UIParent and UIParent:GetWidth() or 1920) - 20
     if width > maxWidth then width = maxWidth end
-    frame:SetSize(width, MINIMIZED_HEIGHT)
+
+    -- The window itself keeps its full expanded size so its anchor and the
+    -- minimize/expand button never move. Only the title bar is resized to the
+    -- compact bar.
+    if titleBar then
+        titleBar:ClearAllPoints()
+        if leftSide then
+            titleBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -1)
+        else
+            titleBar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -1, -1)
+        end
+        titleBar:SetWidth(width)
+    end
 end
 
 local function GetOptionCheckbox(index)
@@ -544,6 +556,12 @@ end
 local function LayoutExpanded()
     if not frame then return end
 
+    if titleBar then
+        titleBar:ClearAllPoints()
+        titleBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -1)
+        titleBar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -1, -1)
+    end
+
     LayoutChrome()
 
     local contentLeft, contentRight = GetContentMargins()
@@ -589,11 +607,27 @@ local function LayoutExpanded()
     pageHost:Show()
 end
 
+local function SetFrameChromeShown(shown)
+    if not frame then return end
+    if shown then
+        frame:SetBackdropColor(0.055, 0.055, 0.07, 0.95)
+        frame:SetBackdropBorderColor(0.24, 0.24, 0.3, 1)
+        frame:EnableMouse(true)
+    else
+        -- Keep the window's footprint but make it invisible and click-through,
+        -- so minimizing never resizes or shifts the frame.
+        frame:SetBackdropColor(0, 0, 0, 0)
+        frame:SetBackdropBorderColor(0, 0, 0, 0)
+        frame:EnableMouse(false)
+    end
+end
+
 local function ApplyMinimizedState()
     if not frame then return end
 
     if minimized then
-        frame:SetHeight(MINIMIZED_HEIGHT)
+        frame:SetSize(FRAME_WIDTH, FRAME_HEIGHT)
+        SetFrameChromeShown(false)
         if titleBar then titleBar:SetHeight(MINIMIZED_HEIGHT - 2) end
         if titleText then titleText:Hide() end
         if minimizeButton then minimizeButton:Hide() end
@@ -606,6 +640,7 @@ local function ApplyMinimizedState()
         LayoutMinimized()
     else
         frame:SetSize(FRAME_WIDTH, FRAME_HEIGHT)
+        SetFrameChromeShown(true)
         if titleBar then titleBar:SetHeight(TITLE_HEIGHT) end
         if titleText then titleText:Show() end
         if minimizeButton then minimizeButton:Show() end
@@ -651,21 +686,19 @@ local function SavePosition()
     end
 end
 
--- Anchor the window on the same side as the sidebar: a right-anchored frame
--- grows leftward when it expands, which looks wrong when the sidebar is on the
--- left. Convert the anchor while preserving the window's current screen
--- position, so expanding always grows away from the sidebar side.
+-- Anchor the window by its top edge on the same side as the sidebar. A
+-- top-anchored frame keeps its top edge (and the minimize/expand button) in
+-- place when the height changes, so minimizing cannot make the bar jump down.
+-- Horizontal anchoring follows the sidebar so expanding grows away from it.
 ReanchorFrame = function()
     if not frame then return end
 
-    local point, _, relativePoint, x, y = frame:GetPoint(1)
+    local point = frame:GetPoint(1)
     if not point then return end
 
     local wantLeft = IsSidebarOnLeft()
-    local haveLeft = point:find("LEFT") ~= nil
-    local haveRight = point:find("RIGHT") ~= nil
-    if not haveLeft and not haveRight then return end
-    if wantLeft == haveLeft then return end
+    local wantPoint = wantLeft and "TOPLEFT" or "TOPRIGHT"
+    if point == wantPoint then return end
 
     local left, right, top = frame:GetLeft(), frame:GetRight(), frame:GetTop()
     local uiLeft, uiRight, uiTop = UIParent:GetLeft(), UIParent:GetRight(), UIParent:GetTop()
@@ -691,7 +724,9 @@ local function CreateUI()
     frame:SetSize(FRAME_WIDTH, FRAME_HEIGHT)
     frame:SetFrameStrata("MEDIUM")
     frame:SetToplevel(true)
-    frame:SetClampedToScreen(true)
+    -- Do not clamp to the screen: expanding near an edge should not shove the
+    -- window back inward. It may sit partially offscreen, like other windows.
+    frame:SetClampedToScreen(false)
     frame:SetMovable(true)
     frame:EnableMouse(true)
     frame:EnableKeyboard(true)
@@ -714,11 +749,11 @@ local function CreateUI()
     if position and position.point then
         frame:SetPoint(position.point, UIParent, position.relativePoint or position.point, position.x or 0, position.y or 0)
     elseif IsSidebarOnLeft() then
-        frame:SetPoint("LEFT", UIParent, "LEFT", 80, 40)
+        frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 80, -100)
     else
-        frame:SetPoint("RIGHT", UIParent, "RIGHT", -80, 40)
+        frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -80, -100)
     end
-    -- Make sure an old saved anchor matches the current sidebar side.
+    -- Convert an old saved anchor to the top-anchored layout.
     ReanchorFrame()
 
     titleBar = CreateFrame("Frame", nil, frame)
@@ -757,7 +792,7 @@ local function CreateUI()
 
     expandButton = CreateFrame("Button", nil, titleBar, "UIPanelButtonTemplate")
     expandButton:SetSize(20, 20)
-    expandButton:SetPoint("RIGHT", titleBar, "RIGHT", -4, 0)
+    expandButton:SetPoint("TOPRIGHT", titleBar, "TOPRIGHT", -4, -2)
     expandButton:SetFrameLevel(titleBar:GetFrameLevel() + 5)
     expandButton:SetText("+")
     expandButton:Hide()
