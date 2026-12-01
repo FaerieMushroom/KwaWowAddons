@@ -7,6 +7,7 @@ _G.KwaLite = KwaLite
 local FRAME_WIDTH = 308
 local FRAME_HEIGHT = 600
 local TITLE_HEIGHT = 24
+local TITLE_BUTTON_SIZE = 20
 local OPTION_HEIGHT = 20
 local PLUGIN_BUTTON_SIZE = 20
 local PLUGIN_ICON_SIZE = 16
@@ -32,6 +33,7 @@ local optionCheckboxPool = {}
 local pageHost
 local contextMenu
 local contextOverlay
+local ReanchorFrame
 
 local addons = {}
 local addonsByID = {}
@@ -53,7 +55,22 @@ local function EnsureDB()
     if type(KwaLiteDB.minimizeOnEscape) ~= "boolean" then
         KwaLiteDB.minimizeOnEscape = true
     end
+    if type(KwaLiteDB.sidebarOnLeft) ~= "boolean" then
+        KwaLiteDB.sidebarOnLeft = false
+    end
     return KwaLiteDB
+end
+
+local function IsSidebarOnLeft()
+    return EnsureDB().sidebarOnLeft == true
+end
+
+-- Content margins swap with the plugin bar so the page stays clear of it.
+local function GetContentMargins()
+    if IsSidebarOnLeft() then
+        return CONTENT_RIGHT, CONTENT_LEFT
+    end
+    return CONTENT_LEFT, CONTENT_RIGHT
 end
 
 local function GetAddonDB(id)
@@ -287,10 +304,48 @@ local function GetViewIcon(addon, view)
     return icon
 end
 
+-- Title text and the minimize/expand buttons follow the selected sidebar side.
+local function LayoutChrome()
+    if not titleBar then return end
+
+    local leftSide = IsSidebarOnLeft()
+
+    if titleText then
+        titleText:ClearAllPoints()
+        titleText:SetPoint("LEFT", titleBar, "LEFT",
+            leftSide and CONTENT_RIGHT or CONTENT_LEFT, 0)
+    end
+
+    if minimizeButton then
+        minimizeButton:ClearAllPoints()
+        if leftSide then
+            minimizeButton:SetPoint("TOPLEFT", titleBar, "TOPLEFT", 4, -2)
+        else
+            minimizeButton:SetPoint("TOPRIGHT", titleBar, "TOPRIGHT", -4, -2)
+        end
+    end
+
+    if expandButton then
+        expandButton:ClearAllPoints()
+        if leftSide then
+            expandButton:SetPoint("LEFT", titleBar, "LEFT", 4, 0)
+        else
+            expandButton:SetPoint("RIGHT", titleBar, "RIGHT", -4, 0)
+        end
+    end
+end
+
 local function LayoutMinimized()
     if not frame then return end
 
+    LayoutChrome()
+
+    local leftSide = IsSidebarOnLeft()
     local x = MINIMIZED_LEFT_PADDING
+    if leftSide then
+        -- Leave room for the expand button, which now sits on the left.
+        x = x + TITLE_BUTTON_SIZE + MINIMIZED_ICON_GAP
+    end
     for _, addon in ipairs(addons) do
         for _, view in ipairs(addon.minimizedViews or {}) do
             local widget = view.widget
@@ -316,7 +371,13 @@ local function LayoutMinimized()
         end
     end
 
-    local width = math.ceil(x + 20 + MINIMIZED_RIGHT_PADDING)
+    local width
+    if leftSide then
+        width = math.ceil(x + MINIMIZED_RIGHT_PADDING)
+    else
+        -- Reserve the right edge for the expand button.
+        width = math.ceil(x + TITLE_BUTTON_SIZE + MINIMIZED_RIGHT_PADDING)
+    end
     if width < MINIMIZED_MIN_WIDTH then width = MINIMIZED_MIN_WIDTH end
     local maxWidth = (UIParent and UIParent:GetWidth() or 1920) - 20
     if width > maxWidth then width = maxWidth end
@@ -446,7 +507,7 @@ local function UpdatePluginButtons()
             end)
             button:SetScript("OnEnter", function(self)
                 self.background:Show()
-                GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+                GameTooltip:SetOwner(self, IsSidebarOnLeft() and "ANCHOR_RIGHT" or "ANCHOR_LEFT")
                 GameTooltip:AddLine(self.addonName or "Addon", 1, 0.82, 0)
                 GameTooltip:Show()
             end)
@@ -483,11 +544,18 @@ end
 local function LayoutExpanded()
     if not frame then return end
 
+    LayoutChrome()
+
+    local contentLeft, contentRight = GetContentMargins()
     local y = TITLE_HEIGHT
     local visibleCount = #GetVisibleAddons()
     if visibleCount > 0 then
         pluginBar:ClearAllPoints()
-        pluginBar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -(TITLE_HEIGHT + 4))
+        if IsSidebarOnLeft() then
+            pluginBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 4, -(TITLE_HEIGHT + 4))
+        else
+            pluginBar:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -4, -(TITLE_HEIGHT + 4))
+        end
         pluginBar:SetWidth(PLUGIN_BUTTON_SIZE)
         pluginBar:SetHeight((visibleCount * (PLUGIN_BUTTON_SIZE + PLUGIN_BUTTON_GAP)) - PLUGIN_BUTTON_GAP)
         pluginBar:Show()
@@ -506,8 +574,8 @@ local function LayoutExpanded()
     optionRow:ClearAllPoints()
     if viewCount > 0 then
         local optionsHeight = viewCount * OPTION_HEIGHT
-        optionRow:SetPoint("TOPLEFT", frame, "TOPLEFT", CONTENT_LEFT, -y)
-        optionRow:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -CONTENT_RIGHT, -y)
+        optionRow:SetPoint("TOPLEFT", frame, "TOPLEFT", contentLeft, -y)
+        optionRow:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -contentRight, -y)
         optionRow:SetHeight(optionsHeight)
         optionRow:Show()
         y = y + optionsHeight
@@ -516,8 +584,8 @@ local function LayoutExpanded()
     end
 
     pageHost:ClearAllPoints()
-    pageHost:SetPoint("TOPLEFT", frame, "TOPLEFT", CONTENT_LEFT, -y)
-    pageHost:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -CONTENT_RIGHT, 4)
+    pageHost:SetPoint("TOPLEFT", frame, "TOPLEFT", contentLeft, -y)
+    pageHost:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -contentRight, 4)
     pageHost:Show()
 end
 
@@ -555,6 +623,20 @@ local function ApplyMinimizedState()
     end
 end
 
+-- Re-run all side-dependent layout after changing the sidebar side or addons.
+local function ApplyLayout()
+    if not frame then return end
+    ReanchorFrame()
+    LayoutChrome()
+    if minimized then
+        LayoutMinimized()
+    else
+        LayoutExpanded()
+        UpdateOptionRow()
+        UpdatePluginButtons()
+    end
+end
+
 local function SavePosition()
     if not frame then return end
     local point, _, relativePoint, x, y = frame:GetPoint(1)
@@ -567,6 +649,37 @@ local function SavePosition()
             y = y,
         }
     end
+end
+
+-- Anchor the window on the same side as the sidebar: a right-anchored frame
+-- grows leftward when it expands, which looks wrong when the sidebar is on the
+-- left. Convert the anchor while preserving the window's current screen
+-- position, so expanding always grows away from the sidebar side.
+ReanchorFrame = function()
+    if not frame then return end
+
+    local point, _, relativePoint, x, y = frame:GetPoint(1)
+    if not point then return end
+
+    local wantLeft = IsSidebarOnLeft()
+    local haveLeft = point:find("LEFT") ~= nil
+    local haveRight = point:find("RIGHT") ~= nil
+    if not haveLeft and not haveRight then return end
+    if wantLeft == haveLeft then return end
+
+    local left, right, top = frame:GetLeft(), frame:GetRight(), frame:GetTop()
+    local uiLeft, uiRight, uiTop = UIParent:GetLeft(), UIParent:GetRight(), UIParent:GetTop()
+    if not (left and right and top and uiLeft and uiRight and uiTop) then
+        return
+    end
+
+    frame:ClearAllPoints()
+    if wantLeft then
+        frame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", left - uiLeft, -(uiTop - top))
+    else
+        frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", right - uiRight, -(uiTop - top))
+    end
+    SavePosition()
 end
 
 local function CreateUI()
@@ -600,9 +713,13 @@ local function CreateUI()
     end
     if position and position.point then
         frame:SetPoint(position.point, UIParent, position.relativePoint or position.point, position.x or 0, position.y or 0)
+    elseif IsSidebarOnLeft() then
+        frame:SetPoint("LEFT", UIParent, "LEFT", 80, 40)
     else
         frame:SetPoint("RIGHT", UIParent, "RIGHT", -80, 40)
     end
+    -- Make sure an old saved anchor matches the current sidebar side.
+    ReanchorFrame()
 
     titleBar = CreateFrame("Frame", nil, frame)
     titleBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -1)
@@ -672,6 +789,7 @@ local function CreateUI()
         end
     end)
     frame:SetScript("OnShow", function()
+        ReanchorFrame()
         if minimized then
             ApplyMinimizedState()
         else
@@ -1030,6 +1148,15 @@ end
 
 function KwaLite:SetMinimizeOnEscape(state)
     EnsureDB().minimizeOnEscape = state and true or false
+end
+
+function KwaLite:IsSidebarOnLeft()
+    return IsSidebarOnLeft()
+end
+
+function KwaLite:SetSidebarOnLeft(state)
+    EnsureDB().sidebarOnLeft = state and true or false
+    if frame then ApplyLayout() end
 end
 
 function KwaLite:Show()

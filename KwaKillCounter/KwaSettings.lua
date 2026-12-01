@@ -102,6 +102,27 @@ local function CreateCoreSettings(host)
     description:SetWordWrap(true)
     description:SetText("When checked, pressing Esc while Kwa Lite is maximized minimizes it.")
 
+    local sideCheck = CreateFrame("CheckButton", nil, page, "UICheckButtonTemplate")
+    sideCheck:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -88)
+    sideCheck:SetSize(20, 20)
+    sideCheck:SetChecked(KwaLite:IsSidebarOnLeft())
+    sideCheck:SetScript("OnClick", function(self)
+        KwaLite:SetSidebarOnLeft(self:GetChecked() and true or false)
+    end)
+    page.sidebarOnLeftCheckbox = sideCheck
+
+    local sideLabel = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    sideLabel:SetPoint("LEFT", sideCheck, "RIGHT", 1, 0)
+    sideLabel:SetJustifyH("LEFT")
+    sideLabel:SetText("Sidebar and minimize button on left")
+
+    local sideDescription = page:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    sideDescription:SetPoint("TOPLEFT", sideCheck, "BOTTOMLEFT", 0, -6)
+    sideDescription:SetPoint("TOPRIGHT", page, "TOPRIGHT", -8, -114)
+    sideDescription:SetJustifyH("LEFT")
+    sideDescription:SetWordWrap(true)
+    sideDescription:SetText("Moves the plugin bar and the minimize/expand button to the left side of Kwa Lite.")
+
     coreSettingsPage = page
     return page
 end
@@ -110,6 +131,9 @@ local function OpenCoreSettings()
     local page = CreateCoreSettings(settingsHost)
     if page.minimizeOnEscapeCheckbox then
         page.minimizeOnEscapeCheckbox:SetChecked(KwaLite:IsMinimizeOnEscape())
+    end
+    if page.sidebarOnLeftCheckbox then
+        page.sidebarOnLeftCheckbox:SetChecked(KwaLite:IsSidebarOnLeft())
     end
     HideSettingsPages()
     settingsAddonID = nil

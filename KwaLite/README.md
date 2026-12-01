@@ -7,6 +7,7 @@ Shared window and minimized-bar framework for Kwa addons on **WoW Forever (16001
 - `/kwa` or `/kwalite` toggles the window: closes it if open, opens it if closed.
 - The window opens automatically once per login/reload, starting minimized.
 - Pressing **Esc** while the window is maximized minimizes it instead of closing it. This is controlled by **KwaLite → Minimize on escape press** in Settings and is enabled by default.
+- **KwaLite → Sidebar and minimize button on left** moves the plugin bar and the minimize/expand button to the left side of the window. The window is anchored on that side too, so it expands away from the sidebar instead of back over it. It is off by default and saved in `KwaLiteDB`.
 - The title bar shows the active addon's name, with a 16×16 plugin icon on the right for each registered addon.
 - Other addons register a panel with `KwaLite:RegisterAddon`, and can optionally provide a minimized widget.
 - Each addon that provides one or more minimized views has a checkbox per view at the top of the page: when checked, that view's compact info appears while the window is minimized. Plugins can set `renderMinimizedOptions = false` and render their own checkboxes inside the page; use `KwaLite:SetMinimizedViewShown` to toggle views.
