@@ -1212,10 +1212,24 @@ function KwaLite:Toggle()
     end
 end
 
+-- Move the window back to the middle of the screen. Saved so it stays there.
+function KwaLite:Recenter()
+    local f = CreateUI()
+    f:ClearAllPoints()
+    f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    SavePosition()
+end
+
 SLASH_KWA1 = "/kwa"
 SLASH_KWA2 = "/kwalite"
 SlashCmdList["KWA"] = function()
+    local wasShown = frame and frame:IsShown()
     KwaLite:Toggle()
+    -- Opening via the slash command always recenters, so a window dragged
+    -- offscreen can be recovered without hunting for it.
+    if not wasShown then
+        KwaLite:Recenter()
+    end
 end
 
 -- Dispatch plugin lifecycle hooks once SavedVariables / login state are ready,

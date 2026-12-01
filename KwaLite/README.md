@@ -4,7 +4,7 @@ Shared window and minimized-bar framework for Kwa addons on **WoW Forever (16001
 
 ## Usage
 
-- `/kwa` or `/kwalite` toggles the window: closes it if open, opens it if closed.
+- `/kwa` or `/kwalite` toggles the window: closes it if open, opens it if closed. Opening via the command also recenters the window, so it can be recovered if it was dragged offscreen.
 - The window opens automatically once per login/reload, starting minimized.
 - Pressing **Esc** while the window is maximized minimizes it instead of closing it. This is controlled by **KwaLite → Minimize on escape press** in Settings and is enabled by default.
 - **KwaLite → Sidebar and minimize button on left** moves the plugin bar and the minimize/expand button to the left side of the window. It is off by default and saved in `KwaLiteDB`.
