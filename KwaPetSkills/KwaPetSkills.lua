@@ -550,12 +550,25 @@ local function BuildContent()
     ResetRows()
 
     -- With no pet there is no family or pet level to filter by, and no known
-    -- pet ranks. Show every ability in the reference data, including unlearnable.
+    -- pet ranks. Show every rank of every ability in the reference data,
+    -- including unlearnable ones.
     if not state.petName then
         local abilities = KPS.Abilities or {}
-        local y = SectionHeader(0, "All pet skills (" .. #abilities .. ")")
+        local rankCount = 0
         for _, ability in ipairs(abilities) do
-            y = AddSkillRow(y, ability, BestRank(ability, nil), "unlearned")
+            rankCount = rankCount + math.max(1, #(ability.ranks or {}))
+        end
+        local y = SectionHeader(0, "All pet skills (" .. #abilities .. " skills, "
+            .. rankCount .. " ranks)")
+        for _, ability in ipairs(abilities) do
+            local ranks = ability.ranks or {}
+            if #ranks == 0 then
+                y = AddSkillRow(y, ability, BestRank(ability, nil), "unlearned")
+            else
+                for _, rank in ipairs(ranks) do
+                    y = AddSkillRow(y, ability, rank, "unlearned")
+                end
+            end
         end
 
         UpdateContentWidth()
