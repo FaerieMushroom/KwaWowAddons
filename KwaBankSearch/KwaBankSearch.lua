@@ -103,6 +103,161 @@ local function Now()
     return 0
 end
 
+-- GetRealmName() can return an empty string (or no value at all) early in a
+-- session or on some clients. Treat that as "unknown" instead of a valid realm,
+-- otherwise the same character gets keyed twice ("Realm-Name" and "-Name").
+local cachedRealm
+
+local function NormalizeRealm(realm)
+    if type(realm) ~= "string" then return nil end
+    realm = realm:match("^%s*(.-)%s*$")
+    if realm == "" then return nil end
+    return realm
+end
+
+local function RealmName()
+    if not cachedRealm then
+        local realm
+        if type(GetRealmName) == "function" then
+            realm = NormalizeRealm(GetRealmName())
+        end
+        if realm then
+            cachedRealm = realm
+            local db = rawget(_G, "KwaBankSearchDB")
+            if type(db) == "table" then db.realm = realm end
+        end
+    end
+    return cachedRealm
+end
+
+-- Resolve a stable realm for a character. When the API is not ready, fall back
+-- to the realm remembered in the DB or recorded on an existing entry.
+local function ResolveRealm(name)
+    local realm = RealmName()
+    if realm then return realm end
+
+    local db = rawget(_G, "KwaBankSearchDB")
+    if type(db) == "table" then
+        realm = NormalizeRealm(db.realm)
+        if not realm and type(db.chars) == "table" and name then
+            for _, char in pairs(db.chars) do
+                if type(char) == "table" and char.name == name then
+                    realm = NormalizeRealm(char.realm)
+                    if realm then break end
+                end
+            end
+        end
+        if realm then db.realm = realm end
+    end
+
+    return realm or ""
+end
+
+local function MergeSnapshot(target, source, itemsKey, timeKey)
+    local sourceItems = source[itemsKey]
+    if type(sourceItems) ~= "table" then return end
+
+    local targetItems = target[itemsKey]
+    local targetAt = tonumber(target[timeKey]) or 0
+    local sourceAt = tonumber(source[timeKey]) or 0
+    if type(targetItems) ~= "table" or sourceAt >= targetAt then
+        target[itemsKey] = sourceItems
+        target[timeKey] = source[timeKey]
+    end
+end
+
+local function MergeCharacter(target, source)
+    -- Each snapshot is a full copy, so the freshest one wins per container
+    -- rather than adding the two together.
+    MergeSnapshot(target, source, "bags", "bagsAt")
+    MergeSnapshot(target, source, "bank", "bankAt")
+    if not target.name then target.name = source.name end
+    if not target.display then target.display = source.display end
+    if not target.class then target.class = source.class end
+end
+
+-- Older versions could split one character across an empty-realm key
+-- ("-Name") and a real-realm key ("Realm-Name"). Fold those copies back into
+-- one canonical entry. Only entries with an empty realm or the resolved realm
+-- are merged; same-name characters on different realms stay separate.
+local function MergeDuplicateCharacters(db, resolvedRealm)
+    local groups = {}
+    for key, char in pairs(db.chars) do
+        if type(char) == "table" and type(char.name) == "string" then
+            local list = groups[char.name]
+            if not list then
+                list = {}
+                groups[char.name] = list
+            end
+            list[#list + 1] = key
+        end
+    end
+
+    for name, keys in pairs(groups) do
+        -- A single empty-realm entry also needs re-keying once the real realm
+        -- becomes available, otherwise the next scan creates a second copy.
+        if #keys >= 1 then
+            local realms = {}
+            local realmCount = 0
+            for _, key in ipairs(keys) do
+                local realm = NormalizeRealm(db.chars[key].realm)
+                if realm and not realms[realm] then
+                    realms[realm] = true
+                    realmCount = realmCount + 1
+                end
+            end
+
+            local targetRealm
+            if realmCount == 1 then
+                for realm in pairs(realms) do targetRealm = realm end
+            elseif resolvedRealm ~= "" and (realmCount == 0 or realms[resolvedRealm]) then
+                targetRealm = resolvedRealm
+            end
+
+            if targetRealm then
+                local targetKey = targetRealm .. "-" .. name
+                local target = db.chars[targetKey]
+                if type(target) ~= "table" or target.name ~= name then
+                    local bestKey, bestScore
+                    for _, key in ipairs(keys) do
+                        local char = db.chars[key]
+                        if type(char) == "table" then
+                            local score = math.max(
+                                tonumber(char.bagsAt) or 0,
+                                tonumber(char.bankAt) or 0)
+                            if not bestScore or score > bestScore then
+                                bestKey, bestScore = key, score
+                            end
+                        end
+                    end
+                    target = db.chars[bestKey] or {}
+                    db.chars[bestKey] = nil
+                end
+
+                for _, key in ipairs(keys) do
+                    if key ~= targetKey then
+                        local source = db.chars[key]
+                        if type(source) == "table" then
+                            local sourceRealm = NormalizeRealm(source.realm)
+                            if not sourceRealm or sourceRealm == targetRealm then
+                                MergeCharacter(target, source)
+                                db.chars[key] = nil
+                            end
+                        end
+                    end
+                end
+
+                target.name = name
+                target.realm = targetRealm
+                if not target.display then target.display = name end
+                db.chars[targetKey] = target
+            end
+        end
+    end
+end
+
+local lastMergeRealm
+
 local function EnsureDB()
     if type(KwaBankSearchDB) ~= "table" then
         KwaBankSearchDB = {}
@@ -111,6 +266,8 @@ local function EnsureDB()
     local db = KwaBankSearchDB
     if type(db.items) ~= "table" then db.items = {} end
     if type(db.chars) ~= "table" then db.chars = {} end
+    local realm = RealmName()
+    if realm then db.realm = realm end
     -- Existing installs from before the filter change default to showing the
     -- current character's inventory.
     if db.version ~= 3 then
@@ -222,26 +379,31 @@ end
 
 local function PlayerIdentity()
     local name, surname = UnitName("player")
-    local realm = GetRealmName() or "Unknown"
     local display = name or "Unknown"
     if type(surname) == "string" and surname ~= "" then
         display = display .. " " .. surname
     end
     local _, class = UnitClass("player")
-    return name, display, realm, class
+    return name, display, class
 end
 
 local function CurrentKey()
-    local name, _, realm = PlayerIdentity()
+    local name = PlayerIdentity()
     if not name then return nil end
-    return realm .. "-" .. name
+    return ResolveRealm(name) .. "-" .. name
 end
 
 local function EnsureCharacter()
-    local name, display, realm, class = PlayerIdentity()
+    local name, display, class = PlayerIdentity()
     if not name then return nil end
 
     local db = EnsureDB()
+    local realm = ResolveRealm(name)
+    if lastMergeRealm ~= realm then
+        MergeDuplicateCharacters(db, realm)
+        lastMergeRealm = realm
+    end
+
     local key = realm .. "-" .. name
     local char = db.chars[key]
     if type(char) ~= "table" then
