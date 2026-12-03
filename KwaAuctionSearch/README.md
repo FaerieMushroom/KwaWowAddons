@@ -9,6 +9,7 @@ This addon is optional: it only registers itself when **Auctionator** is install
 - RuneLite-style item search panel inside Kwa Lite.
 - Search by item name across the items stored in Auctionator's price database.
 - Results are capped at **50 entries** to keep the panel responsive; the status line reports how many matched in total.
+- A sort button above the results controls their order: **Price: high to low** (default), **Price: low to high**, **Name: A to Z**, and **Name: Z to A**. The choice is remembered between sessions. Items without a recent price sort after priced items.
 - Item names that are not yet cached by the client are scanned in the background. A thin loading bar and the status line show scan progress, cached names appear immediately, and missing item data is requested at a throttled rate so the scan does not stall. Searching does not reset the scroll position while names load.
 - After the plugin has been opened once, the index stays loaded for the session, including while the panel is closed. Missing item names also continue loading in the background. The index is session-only and is not saved to disk.
 - Each row shows the item icon, quality-colored name, and price data:

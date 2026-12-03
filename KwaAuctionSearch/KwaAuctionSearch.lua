@@ -24,6 +24,15 @@ local ROW_HEIGHT = 44
 local SEARCH_DEBOUNCE = 0.15
 local RESOLVE_CHUNK = 150
 local RESOLVE_INTERVAL = 0.05
+local SORT_BUTTON_WIDTH = 104
+
+local SORT_OPTIONS = {
+    { id = "priceDesc", label = "Price: high to low", button = "Price desc" },
+    { id = "priceAsc", label = "Price: low to high", button = "Price asc" },
+    { id = "nameAsc", label = "Name: A to Z", button = "Name A-Z" },
+    { id = "nameDesc", label = "Name: Z to A", button = "Name Z-A" },
+}
+local DEFAULT_SORT = "priceDesc"
 
 local panel
 local searchFrame
@@ -32,6 +41,8 @@ local placeholder
 local updatePlaceholder
 local statusLabel
 local loadingBar
+local sortButton
+local sortMode = DEFAULT_SORT
 local scroll
 local content
 local rowPool
@@ -270,6 +281,16 @@ local function GetItemPriceInfo(dbKey)
         highest = highest,
         average = average,
     }
+end
+
+-- Lighter than GetItemPriceInfo, which also computes averages. Sorting only
+-- needs the same recent value the result row shows.
+local function GetSortPrice(dbKey)
+    local db = GetPriceDB()
+    local entry = db and dbKey and db[dbKey]
+    if type(entry) == "table" then
+        return tonumber(entry.m)
+    end
 end
 
 local function GetPriceHistoryData(dbKey)
@@ -754,6 +775,7 @@ local function CreateDetailPage()
         selectedDBKey = nil
         detailFrame:Hide()
         searchFrame:Show()
+        if sortButton then sortButton:Show() end
         statusLabel:Show()
         scroll:Show()
         RunSearch()
@@ -1068,6 +1090,7 @@ ShowDetail = function(itemIDOrKey)
     selectedDBKey = key or tostring(itemID)
     detailMode = true
     if loadingBar then loadingBar:Hide() end
+    if sortButton then sortButton:Hide() end
     searchFrame:Hide()
     statusLabel:Hide()
     scroll:Hide()
@@ -1229,6 +1252,101 @@ local function ClearResults()
     if content then content:SetHeight(1) end
 end
 
+local function FindSortOption(id)
+    for _, option in ipairs(SORT_OPTIONS) do
+        if option.id == id then return option end
+    end
+end
+
+local function SortButtonLabel()
+    local option = FindSortOption(sortMode) or SORT_OPTIONS[1]
+    return option.button
+end
+
+local function RefreshSortButton()
+    if sortButton then
+        sortButton:SetText(SortButtonLabel())
+    end
+end
+
+local function SaveSortMode()
+    if not (KwaLite and KwaLite.GetAddonData) then return end
+    local ok, data = pcall(KwaLite.GetAddonData, KwaLite, "KwaAuctionSearch")
+    if ok and type(data) == "table" then
+        data.sort = sortMode
+    end
+end
+
+local function SetSortMode(id)
+    local option = FindSortOption(id)
+    if not option or option.id == sortMode then return end
+
+    sortMode = option.id
+    RefreshSortButton()
+    SaveSortMode()
+
+    if panel and panel:IsShown() and not detailMode and currentQuery ~= "" then
+        RunSearch()
+    end
+end
+
+-- Restore the saved choice once SavedVariables are available, not during file
+-- load when KwaLiteDB may still be empty.
+local function RestoreSortMode()
+    if not (KwaLite and KwaLite.GetAddonData) then return end
+    local ok, data = pcall(KwaLite.GetAddonData, KwaLite, "KwaAuctionSearch")
+    if ok and type(data) == "table" then
+        local option = FindSortOption(data.sort)
+        if option then sortMode = option.id end
+    end
+    RefreshSortButton()
+end
+
+local function ShowSortMenu()
+    local entries = {}
+    for _, option in ipairs(SORT_OPTIONS) do
+        local prefix = option.id == sortMode and "* " or "   "
+        entries[#entries + 1] = {
+            text = prefix .. option.label,
+            onClick = function() SetSortMode(option.id) end,
+        }
+    end
+
+    -- KwaLite's shared cursor menu keeps the look consistent with the rest of
+    -- the suite and avoids another popup frame.
+    if KwaLite and KwaLite.ShowContextMenu then
+        KwaLite:ShowContextMenu(entries)
+    end
+end
+
+local function CompareMatches(a, b)
+    if sortMode == "priceDesc" or sortMode == "priceAsc" then
+        -- Missing prices always sort after priced items, whichever direction
+        -- was chosen.
+        if a.price and not b.price then return true end
+        if b.price and not a.price then return false end
+        if a.price and b.price and a.price ~= b.price then
+            if sortMode == "priceDesc" then
+                return a.price > b.price
+            end
+            return a.price < b.price
+        end
+    elseif sortMode == "nameAsc" or sortMode == "nameDesc" then
+        if a.name ~= b.name then
+            if sortMode == "nameDesc" then
+                return a.name > b.name
+            end
+            return a.name < b.name
+        end
+    end
+
+    -- Stable tie-breakers keep exact matches together when prices/names match.
+    if a.rank ~= b.rank then return a.rank < b.rank end
+    if a.name ~= b.name then return a.name < b.name end
+    if a.entry.itemID ~= b.entry.itemID then return a.entry.itemID < b.entry.itemID end
+    return tostring(a.entry.key) < tostring(b.entry.key)
+end
+
 RunSearch = function(keepScroll)
     if not panel or not searchBox or not content then return end
 
@@ -1270,20 +1388,16 @@ RunSearch = function(keepScroll)
                     entry = entry,
                     rank = rank,
                     name = name,
+                    price = GetSortPrice(entry.key),
                 }
             end
         end
     end
 
-    -- Database iteration order is not stable. Rank exact, then prefix, then
-    -- substring matches, and break ties by name so the same query always shows
-    -- the same top results.
-    table.sort(matches, function(a, b)
-        if a.rank ~= b.rank then return a.rank < b.rank end
-        if a.name ~= b.name then return a.name < b.name end
-        if a.entry.itemID ~= b.entry.itemID then return a.entry.itemID < b.entry.itemID end
-        return tostring(a.entry.key) < tostring(b.entry.key)
-    end)
+    -- Database iteration order is not stable. Sort by the selected mode, then
+    -- use rank/name as tie-breakers so the same query always shows the same
+    -- order.
+    table.sort(matches, CompareMatches)
 
     local results = {}
     for index = 1, math.min(#matches, MAX_RESULTS) do
@@ -1319,6 +1433,27 @@ CreatePanel = function(parent)
                 RunSearch()
             end,
         })
+
+    -- Shrink the search box to make room for the sort dropdown on the same row.
+    searchFrame:ClearAllPoints()
+    searchFrame:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, 0)
+    searchFrame:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -(SORT_BUTTON_WIDTH + 6), 0)
+
+    sortButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    sortButton:SetSize(SORT_BUTTON_WIDTH, 22)
+    sortButton:SetPoint("TOPRIGHT", panel, "TOPRIGHT", 0, 0)
+    sortButton:SetFrameLevel(panel:GetFrameLevel() + 2)
+    sortButton:SetText(SortButtonLabel())
+    sortButton:SetScript("OnClick", ShowSortMenu)
+    sortButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Sort results", 1, 0.82, 0)
+        GameTooltip:AddLine("Choose how matching items are ordered.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    sortButton:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
 
     statusLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     statusLabel:SetPoint("TOPLEFT", panel, "TOPLEFT", 1, -25)
@@ -1607,6 +1742,7 @@ local function OpenItem(itemID)
     selectedDBKey = nil
     if detailFrame then detailFrame:Hide() end
     if searchFrame then searchFrame:Show() end
+    if sortButton then sortButton:Show() end
     if statusLabel then statusLabel:Show() end
     if scroll then scroll:Show() end
     if searchBox and meta and meta.name then
@@ -1623,6 +1759,7 @@ local addon = KwaLite:RegisterAddon({
     icon = "Interface\\Icons\\INV_Misc_Coin_01",
     priority = 1,
     createPanel = CreatePanel,
+    onLoad = RestoreSortMode,
     refresh = function()
         if indexDirty then BuildIndex() end
         if panel and panel:IsShown() then

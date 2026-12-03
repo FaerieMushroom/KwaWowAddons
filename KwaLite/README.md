@@ -121,6 +121,7 @@ KwaLite:IsAddonShownInSidebar(id)    -- true when shown in the plugin bar
 KwaLite:SetAddonShownInSidebar(id, false) -- hide from plugin bar; features keep working
 KwaLite:IsMinimizedViewShown(id, viewID) -- true when that view is enabled
 KwaLite:SetMinimizedViewShown(id, viewID, checked)
+KwaLite:ShowContextMenu(entries)     -- opens the shared cursor menu; entries = { text, onClick, disabled }
 KwaLite:HasAddonSettings(id)         -- true only when createSettings was provided
 KwaLite:CreateAddonSettings(id, parent)
 ```

@@ -1221,6 +1221,12 @@ function KwaLite:RefreshMinimized()
     end
 end
 
+-- Opens KwaLite's shared cursor menu at the pointer. Entries are tables of
+-- `{ text, onClick, disabled }`, or plain strings for labels without actions.
+function KwaLite:ShowContextMenu(entries)
+    ShowContextMenu(entries)
+end
+
 -- True when the given minimized view is enabled and shown in the minimized
 -- bar. Plugins can use this to avoid doing work for hidden views.
 function KwaLite:IsMinimizedViewShown(addonID, viewID)
