@@ -14,7 +14,7 @@ Miscellaneous utility plugin for **KwaLite** on **WoW Forever (16001)**. Require
 
 - `/kwa` or `/kwalite` opens the Kwa Lite window.
 - Select the **Misc Utilities** plugin from the right-side icon bar.
-- Tick **Time to Level** under **Minimized Displays** to show the compact time-to-level readout while Kwa Lite is minimized. Unticking it stops the XP tracker entirely.
+- Tick **Time to Level** under **Minimized Displays** to show the compact time-to-level readout while Kwa Lite is minimized. Unticking it stops the XP tracker entirely. Right-click the minimized readout and choose **Reset XP session** to restart the XP/hour calculation from the current moment.
 - Tick **Auto share newly accepted quests** under **Functionality** to share new quests with your group.
 - Use the **Professions** checkboxes to control the vendor profit line, craft profit highlights, and opening crafts in Auction Search.
 

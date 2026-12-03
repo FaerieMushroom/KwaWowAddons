@@ -33,6 +33,7 @@ local optionCheckboxPool = {}
 local pageHost
 local contextMenu
 local contextOverlay
+local contextMenuButtons = {}
 local ReanchorFrame
 
 local addons = {}
@@ -193,6 +194,45 @@ local function RearmEscapeSink()
     end)
 end
 
+local function EnsureContextMenuButton(index)
+    local button = contextMenuButtons[index]
+    if button then return button end
+
+    button = CreateFrame("Button", nil, contextMenu)
+    button:SetHeight(20)
+
+    local background = button:CreateTexture(nil, "BACKGROUND")
+    background:SetAllPoints()
+    background:SetColorTexture(1, 1, 1, 0.08)
+    background:Hide()
+    button.background = background
+
+    local text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    text:SetPoint("LEFT", button, "LEFT", 8, 0)
+    text:SetPoint("RIGHT", button, "RIGHT", -8, 0)
+    text:SetJustifyH("LEFT")
+    text:SetWordWrap(false)
+    button.text = text
+
+    button:SetScript("OnEnter", function(self)
+        if not self.disabled then self.background:Show() end
+    end)
+    button:SetScript("OnLeave", function(self)
+        self.background:Hide()
+    end)
+    button:SetScript("OnClick", function(self)
+        if self.disabled then return end
+        local entry = self.entry
+        HideContextMenu()
+        if entry and type(entry.onClick) == "function" then
+            pcall(entry.onClick, entry)
+        end
+    end)
+
+    contextMenuButtons[index] = button
+    return button
+end
+
 local function CreateContextMenu()
     if contextMenu then return contextMenu end
 
@@ -217,60 +257,92 @@ local function CreateContextMenu()
     })
     contextMenu:SetBackdropColor(0.055, 0.055, 0.07, 0.98)
     contextMenu:SetBackdropBorderColor(0.24, 0.24, 0.3, 1)
-    contextMenu:SetSize(140, 28)
+    contextMenu:SetSize(170, 28)
     contextMenu:EnableMouse(true)
     contextMenu:SetScript("OnHide", function()
         if contextOverlay then contextOverlay:Hide() end
     end)
     contextMenu:Hide()
 
-    local button = CreateFrame("Button", nil, contextMenu)
-    button:SetPoint("TOPLEFT", contextMenu, "TOPLEFT", 1, -4)
-    button:SetPoint("TOPRIGHT", contextMenu, "TOPRIGHT", -1, -4)
-    button:SetHeight(20)
-
-    local background = button:CreateTexture(nil, "BACKGROUND")
-    background:SetAllPoints()
-    background:SetColorTexture(1, 1, 1, 0.08)
-    background:Hide()
-    button.background = background
-
-    local text = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    text:SetPoint("LEFT", button, "LEFT", 8, 0)
-    text:SetJustifyH("LEFT")
-    text:SetText("Close Kwa")
-
-    button:SetScript("OnEnter", function(self)
-        self.background:Show()
-    end)
-    button:SetScript("OnLeave", function(self)
-        self.background:Hide()
-    end)
-    button:SetScript("OnClick", function()
-        HideContextMenu()
-        CloseWindow()
-    end)
-
     return contextMenu
 end
 
-local function ShowContextMenu()
+local function NormalizeContextEntries(entries)
+    local list = {}
+    if type(entries) ~= "table" then return list end
+    for _, entry in ipairs(entries) do
+        if type(entry) == "string" then
+            list[#list + 1] = { text = entry }
+        elseif type(entry) == "table" and type(entry.text) == "string" and entry.text ~= "" then
+            list[#list + 1] = entry
+        end
+    end
+    return list
+end
+
+-- Shows a small click menu at the cursor. Entries are `{ text, onClick, disabled }`
+-- tables. Called with no entries it shows the default window menu.
+local function ShowContextMenu(entries)
+    local items
+    if entries == nil then
+        items = { { text = "Close Kwa", onClick = CloseWindow } }
+    else
+        items = NormalizeContextEntries(entries)
+    end
+    if #items == 0 then return end
+
     local menu = CreateContextMenu()
+    for index, entry in ipairs(items) do
+        local button = EnsureContextMenuButton(index)
+        button.entry = entry
+        button.disabled = entry.disabled == true or entry.enabled == false
+        button.background:Hide()
+        button.text:SetText(entry.text)
+        if button.disabled then
+            button.text:SetTextColor(0.5, 0.5, 0.5)
+        else
+            button.text:SetTextColor(1, 1, 1)
+        end
+        button:ClearAllPoints()
+        button:SetPoint("TOPLEFT", menu, "TOPLEFT", 4, -(4 + (index - 1) * 22))
+        button:SetPoint("TOPRIGHT", menu, "TOPRIGHT", -4, -(4 + (index - 1) * 22))
+        button:Show()
+    end
+    for index = #items + 1, #contextMenuButtons do
+        contextMenuButtons[index]:Hide()
+    end
+
+    menu:SetHeight(#items * 22 + 6)
 
     local scale = UIParent:GetEffectiveScale() or 1
     local x, y = GetCursorPosition()
     x = (x or 0) / scale
     y = (y or 0) / scale
 
+    local menuWidth = menu:GetWidth() or 170
     local uiWidth = UIParent:GetWidth() or 1920
-    if x + 145 > uiWidth then x = uiWidth - 145 end
-    if x < 0 then x = 0 end
-    if y < menu:GetHeight() + 4 then y = menu:GetHeight() + 4 end
+    if x + menuWidth + 5 > uiWidth then x = uiWidth - menuWidth - 5 end
+    if x < 5 then x = 5 end
+    if y < menu:GetHeight() + 5 then y = menu:GetHeight() + 5 end
 
     menu:ClearAllPoints()
     menu:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x, y)
     contextOverlay:Show()
     menu:Show()
+end
+
+-- Minimized view menus can be declared as a table of entries or a function
+-- returning them. Right-clicking the view widget opens the menu.
+local function ShowViewContextMenu(addon, view)
+    local menu = view.contextMenu
+    if type(menu) == "function" then
+        local ok, result = pcall(menu, addon, view)
+        if not ok then return end
+        menu = result
+    end
+    if type(menu) == "table" and next(menu) ~= nil then
+        ShowContextMenu(menu)
+    end
 end
 
 local function RefreshMinimizedWidgets()
@@ -863,6 +935,17 @@ local function CreateAddonWidgets(addon)
         if widget and not addon.minimizedWidget then
             addon.minimizedWidget = widget
         end
+
+        if widget and view.contextMenu then
+            if widget.EnableMouse then widget:EnableMouse(true) end
+            if widget.HookScript then
+                widget:HookScript("OnMouseUp", function(_, button)
+                    if button == "RightButton" then
+                        ShowViewContextMenu(addon, view)
+                    end
+                end)
+            end
+        end
     end
 
     if page then
@@ -915,6 +998,11 @@ function KwaLite:RegisterAddon(config)
             if entry.onToggle ~= nil and type(entry.onToggle) ~= "function" then
                 error("KwaLite:RegisterAddon minimizedViews onToggle must be a function")
             end
+            if entry.contextMenu ~= nil
+                and type(entry.contextMenu) ~= "function"
+                and type(entry.contextMenu) ~= "table" then
+                error("KwaLite:RegisterAddon minimizedViews contextMenu must be a table or function")
+            end
             minimizedViews[#minimizedViews + 1] = {
                 id = entry.id,
                 label = entry.label or entry.id,
@@ -922,6 +1010,7 @@ function KwaLite:RegisterAddon(config)
                 create = entry.create,
                 refresh = entry.refresh,
                 onToggle = entry.onToggle,
+                contextMenu = entry.contextMenu,
                 showByDefault = entry.showByDefault,
                 legacy = false,
                 order = index,

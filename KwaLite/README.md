@@ -81,6 +81,13 @@ KwaLite:RegisterAddon({
             end,
             refresh = function(widget, addon, view) end, -- called when shown/refreshed
             onToggle = function(checked, addon, view) end, -- optional
+            -- Optional: right-click menu entries for the minimized widget.
+            -- Return a table of { text, onClick, disabled } entries.
+            contextMenu = function(addon, view)
+                return {
+                    { text = "Reset", onClick = function() end },
+                }
+            end,
         },
     },
     -- Legacy single-view shorthand, equivalent to one minimizedViews entry.

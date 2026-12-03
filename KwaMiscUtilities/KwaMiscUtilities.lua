@@ -219,6 +219,14 @@ local function ResetTrackingBaseline()
     lastPlayerXP, lastPlayerXPMax, lastPlayerLevel = ReadPlayerXP()
 end
 
+local function ResetTrackingSession()
+    sessionStart = GetTime()
+    sessionXp = 0
+    refreshElapsed = 0
+    ResetTrackingBaseline()
+    RefreshTrackingDisplay()
+end
+
 local function TrackerOnUpdate(_, elapsed)
     refreshElapsed = refreshElapsed + (elapsed or 0)
     if refreshElapsed >= REFRESH_INTERVAL then
@@ -664,6 +672,14 @@ if KwaLite and KwaLite.RegisterAddon and KwaLite.Util then
                 create = CreateMinimized,
                 refresh = function() UpdateMinimizedText() end,
                 onToggle = OnTimeToLevelToggle,
+                contextMenu = function()
+                    return {
+                        {
+                            text = "Reset XP session",
+                            onClick = ResetTrackingSession,
+                        },
+                    }
+                end,
             },
         },
         refresh = function() SyncPanelState() end,
