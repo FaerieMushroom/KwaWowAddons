@@ -8,6 +8,11 @@ Vendor stock logger and profit list for **KwaLite** on **WoW Forever (16001)**.
   name, zone, map and coordinates.
 - Compares each item's **vendor buy price** with its **Auctionator auction
   value** and shows the difference as profit.
+- The **Price** button chooses how the auction value is calculated:
+  - **Latest** uses the most recent scan.
+  - **1/3/7/14/21 days** averages that many days of Auctionator's daily low
+    prices. The 7-day average is the default because it is much steadier than a
+    single scan.
 - Lists all known items sorted by profit, highest first. The cheapest vendor
   for each item is shown on the row.
 - The search box filters by item name, vendor name or zone.
@@ -41,6 +46,10 @@ once to log it.
 Auction prices come from Auctionator's price database and need Auctionator to
 be installed. Without it, vendors are still logged but no profit list can be
 built.
+
+Auctionator keeps one low/high price per day (about 21 days by default), not one
+entry per scan, so the averages are daily-low averages. The shared helper lives
+in `KwaLite.Util.GetAuctionPriceStats(itemID, days)` for other plugins to use.
 
 ## Notes
 

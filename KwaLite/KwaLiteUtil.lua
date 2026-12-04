@@ -181,6 +181,160 @@ function Util.FormatMoney(copper, hideCopper)
     return table.concat(parts, " ")
 end
 
+-- Auctionator price history ---------------------------------------------------
+
+-- The Auctionator price DB, either the live object or the reloaded global.
+local function AuctionatorPriceDB()
+    local db = Auctionator and Auctionator.Database and Auctionator.Database.db
+    if type(db) == "table" then return db end
+
+    if type(AUCTIONATOR_PRICE_DATABASE) == "table" then
+        local realm = Auctionator and Auctionator.State
+            and Auctionator.State.CurrentRealm
+        if not realm then
+            realm = Util.SafeCall(GetRealmName)
+        end
+        if realm and type(AUCTIONATOR_PRICE_DATABASE[realm]) == "table" then
+            return AUCTIONATOR_PRICE_DATABASE[realm]
+        end
+    end
+    return nil
+end
+
+-- Auctionator numbers its history days from Constants.SCAN_DAY_0.
+local function AuctionatorToday()
+    local constants = Auctionator and Auctionator.Constants
+    local zero = constants and constants.SCAN_DAY_0
+    if type(zero) == "number" and type(time) == "function" then
+        return math.floor((time() - zero) / 86400)
+    end
+    return nil
+end
+
+-- One day's lowest price. Auctionator keeps daily keys as strings, and only
+-- writes `l` when a day had more than one scan, so fall back to `h`.
+local function AuctionatorDailyPrice(entry, day)
+    local key = tostring(day)
+    local low = type(entry.l) == "table" and tonumber(entry.l[key]) or nil
+    if low then return low end
+    if type(entry.h) == "table" then
+        return tonumber(entry.h[key]) or tonumber(entry.h[day])
+    end
+    return nil
+end
+
+-- Price statistics for an item ID (or Auctionator DB key) from its database.
+--
+--   latest      most recent scanned unit price
+--   mean        average daily lowest price over the last `days` days
+--   min/max     lowest/highest daily price Auctionator still keeps
+--   sampleDays  days with any recorded price
+--   meanDays    days with a price inside the averaged window
+--   days        the requested window (nil when averaging was not requested)
+--
+-- Auctionator only stores one low/high pair per day (about 21 days by default),
+-- not one entry per scan, so the average is a daily-low average. Returns nil for
+-- unknown items. `days` nil or 0 means "latest price only".
+function Util.GetAuctionPriceStats(item, days)
+    local key
+    if type(item) == "number" then
+        key = tostring(item)
+    elseif type(item) == "string" then
+        key = item
+    else
+        return nil
+    end
+    local db = AuctionatorPriceDB()
+    local entry = db and db[key]
+    if type(entry) ~= "table" then return nil end
+
+    local latest = tonumber(entry.m)
+    local database = Auctionator and Auctionator.Database
+    if not latest and database and type(database.GetPrice) == "function" then
+        latest = tonumber(Util.SafeCall(database.GetPrice, database, key))
+    end
+
+    local lowest, highest, sampleDays = nil, nil, 0
+    if type(entry.l) == "table" then
+        for _, price in pairs(entry.l) do
+            price = tonumber(price)
+            if price then
+                if not lowest or price < lowest then lowest = price end
+                if not highest or price > highest then highest = price end
+            end
+        end
+    end
+    if type(entry.h) == "table" then
+        for _, price in pairs(entry.h) do
+            price = tonumber(price)
+            if price then
+                sampleDays = sampleDays + 1
+                if not lowest or price < lowest then lowest = price end
+                if not highest or price > highest then highest = price end
+            end
+        end
+    end
+
+    local mean, meanDays
+    if type(days) == "number" and days > 0 then
+        local total, count = 0, 0
+        local today = AuctionatorToday()
+        if today then
+            for offset = 0, days - 1 do
+                local price = AuctionatorDailyPrice(entry, today - offset)
+                if price then
+                    total = total + price
+                    count = count + 1
+                end
+            end
+        else
+            -- No day base available: average the most recent recorded days.
+            local dayKeys = {}
+            if type(entry.h) == "table" then
+                for day in pairs(entry.h) do
+                    local number = tonumber(day)
+                    if number then dayKeys[#dayKeys + 1] = number end
+                end
+            end
+            table.sort(dayKeys, function(a, b) return a > b end)
+            for index = 1, math.min(days, #dayKeys) do
+                local price = AuctionatorDailyPrice(entry, dayKeys[index])
+                if price then
+                    total = total + price
+                    count = count + 1
+                end
+            end
+        end
+        if count > 0 then
+            mean = math.floor(total / count)
+            meanDays = count
+        end
+    end
+
+    if not latest and not mean and not lowest then return nil end
+
+    return {
+        latest = latest,
+        mean = mean,
+        min = lowest,
+        max = highest,
+        sampleDays = sampleDays,
+        meanDays = meanDays,
+        days = type(days) == "number" and days > 0 and days or nil,
+    }
+end
+
+-- Convenience wrapper: latest price when `days` is nil/0, otherwise the daily
+-- average for that window (falling back to latest when no history exists).
+function Util.GetAuctionPrice(itemID, days)
+    local stats = Util.GetAuctionPriceStats(itemID, days)
+    if not stats then return nil end
+    if type(days) == "number" and days > 0 then
+        return stats.mean or stats.latest
+    end
+    return stats.latest or stats.mean
+end
+
 -- Wrap an item name in its quality color when the client provides one.
 function Util.ColorName(name, quality)
     local qualityColor = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[quality or 1]

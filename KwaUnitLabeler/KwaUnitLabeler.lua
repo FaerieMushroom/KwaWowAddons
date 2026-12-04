@@ -105,6 +105,8 @@ local iconOverlay
 local iconButtons
 local pickerEntry
 local ShowIconPicker
+-- Declared before CreateRow because the row's delete button calls it.
+local Refresh
 
 local labelFrames = setmetatable({}, { __mode = "k" })
 local activeIcons = {}
@@ -356,7 +358,7 @@ end
 
 rowPool = Util.CreateRowPool(CreateRow)
 
-local function Refresh()
+function Refresh()
     if not content then return end
 
     local db = EnsureDB()

@@ -31,6 +31,15 @@ local PROFIT_WIDTH = 86
 local SCAN_DELAY = 0.25
 local SCAN_THROTTLE = 2
 local DEFAULT_ICON = Util.DEFAULT_ICON
+local DEFAULT_PRICE_DAYS = 7
+local PRICE_BASES = {
+    { days = 0, label = "Latest" },
+    { days = 1, label = "1 day" },
+    { days = 3, label = "3 days" },
+    { days = 7, label = "7 days" },
+    { days = 14, label = "14 days" },
+    { days = 21, label = "21 days" },
+}
 
 local panel
 local searchFrame
@@ -39,6 +48,7 @@ local searchPlaceholder
 local UpdatePlaceholder
 local onlyProfitableCheck
 local onlyProfitableLabel
+local priceButton
 local statusLabel
 local scroll
 local content
@@ -70,6 +80,13 @@ local function Now()
     return (GetTime and GetTime()) or 0
 end
 
+local function IsPriceDays(days)
+    for _, basis in ipairs(PRICE_BASES) do
+        if basis.days == days then return true end
+    end
+    return false
+end
+
 local function EnsureDB()
     if type(KwaProfitableVendorsDB) ~= "table" then
         KwaProfitableVendorsDB = {}
@@ -82,6 +99,9 @@ local function EnsureDB()
     end
     if type(db.onlyProfitable) ~= "boolean" then
         db.onlyProfitable = true
+    end
+    if not IsPriceDays(db.priceDays) then
+        db.priceDays = DEFAULT_PRICE_DAYS
     end
     return db
 end
@@ -135,31 +155,55 @@ local function AuctionatorAPI()
     return Auctionator and Auctionator.API and Auctionator.API.v1
 end
 
--- Cached Auctionator unit price. A false cache entry means "asked and there is
--- no price", so repeated refreshes do not keep hitting the API.
-local function GetAuctionPrice(itemID)
+-- Cached Auctionator price stats. A false cache entry means "asked and there
+-- is no price", so repeated refreshes do not keep hitting the API.
+local function AuctionStats(itemID)
     local cached = priceCache[itemID]
     if cached ~= nil then
         return cached or nil
     end
 
-    local price
-    local api = AuctionatorAPI()
-    if api and type(api.GetAuctionPriceByItemID) == "function" then
-        local ok, value = pcall(api.GetAuctionPriceByItemID, ADDON_ID, itemID)
-        if ok then price = tonumber(value) end
-    end
-    if not price and Auctionator and Auctionator.Database
-        and type(Auctionator.Database.GetPrice) == "function" then
-        local ok, value = pcall(Auctionator.Database.GetPrice, Auctionator.Database, tostring(itemID))
-        if ok then price = tonumber(value) end
-    end
-    if not price or price <= 0 then
-        price = nil
+    local stats = Util.GetAuctionPriceStats(itemID, EnsureDB().priceDays)
+    if not stats then
+        -- Fall back to the public API if the internal price DB is not exposed.
+        local api = AuctionatorAPI()
+        if api and type(api.GetAuctionPriceByItemID) == "function" then
+            local ok, value = pcall(api.GetAuctionPriceByItemID, ADDON_ID, itemID)
+            value = ok and tonumber(value) or nil
+            if value and value > 0 then
+                stats = { latest = value, sampleDays = 0 }
+            end
+        end
     end
 
-    priceCache[itemID] = price or false
-    return price
+    priceCache[itemID] = stats or false
+    return stats
+end
+
+-- The price the profit column uses: latest scan, or the daily average when a
+-- history window is selected. Falls back to the other when one is missing.
+local function PriceFromStats(stats)
+    if not stats then return nil end
+    local days = EnsureDB().priceDays
+    local price
+    if days > 0 then
+        price = stats.mean or stats.latest
+    else
+        price = stats.latest or stats.mean
+    end
+    if price and price > 0 then return price end
+    return nil
+end
+
+local function PriceBasisLabel(days)
+    if type(days) ~= "number" or days <= 0 then return "Latest scan" end
+    return string.format("%d-day average", days)
+end
+
+local function PriceButtonText()
+    local days = EnsureDB().priceDays
+    if days <= 0 then return "Price: Latest" end
+    return string.format("Price: %dd avg", days)
 end
 
 local function RegisterAuctionator()
@@ -420,7 +464,8 @@ local function BuildEntries(query, onlyProfitable)
 
     local entries = {}
     for itemID, best in pairs(bestByItem) do
-        local auctionPrice = GetAuctionPrice(itemID)
+        local stats = AuctionStats(itemID)
+        local auctionPrice = PriceFromStats(stats)
         if auctionPrice then
             local profit = auctionPrice - best.price
             if not onlyProfitable or profit > 0 then
@@ -452,6 +497,7 @@ local function BuildEntries(query, onlyProfitable)
                         bestVendor = best.vendor,
                         vendorPrice = best.price,
                         auctionPrice = auctionPrice,
+                        auctionStats = stats,
                         profit = profit,
                         vendors = vendors,
                     }
@@ -698,11 +744,26 @@ local function CreateItemRow()
             GameTooltip:AddLine("Item ID: " .. tostring(entry.itemID), 1, 1, 1)
         end
 
+        local days = EnsureDB().priceDays
+        local stats = entry.auctionStats
+
         GameTooltip:AddLine(" ")
         GameTooltip:AddDoubleLine("Vendor buy price:", Util.FormatMoney(entry.vendorPrice),
             1, 1, 1, 1, 0.82, 0)
-        GameTooltip:AddDoubleLine("Auction value:", Util.FormatMoney(entry.auctionPrice),
+        GameTooltip:AddDoubleLine(
+            days > 0 and ("Auction value (" .. PriceBasisLabel(days) .. "):") or "Auction value:",
+            Util.FormatMoney(entry.auctionPrice),
             1, 1, 1, 0.45, 0.75, 1)
+        if days > 0 and stats and stats.latest and stats.mean then
+            GameTooltip:AddDoubleLine("Latest scan:",
+                Util.FormatMoney(stats.latest), 1, 1, 1, 0.7, 0.7, 0.7)
+            if stats.meanDays then
+                GameTooltip:AddDoubleLine("History used:",
+                    string.format("%d day%s", stats.meanDays,
+                        stats.meanDays == 1 and "" or "s"),
+                    1, 1, 1, 0.7, 0.7, 0.7)
+            end
+        end
         GameTooltip:AddDoubleLine("Profit:", ProfitText(entry):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""),
             1, 1, 1, entry.profit >= 0 and 0.3 or 1, entry.profit >= 0 and 1 or 0.33,
             entry.profit >= 0 and 0.3 or 0.33)
@@ -794,6 +855,8 @@ local function Refresh()
 
     content:SetHeight(math.max(y, 1))
 
+    if priceButton then priceButton:SetText(PriceButtonText()) end
+
     local vendors, totalItems = CountVendorsAndItems()
     if #entries == 0 then
         if not (Auctionator and Auctionator.API and Auctionator.API.v1) then
@@ -804,11 +867,13 @@ local function Refresh()
             statusLabel:SetText("|cff9d9d9dNo items match this filter.|r")
         end
     else
+        local days = db.priceDays
         statusLabel:SetFormattedText(
-            "|cff9d9d9d%d item%s shown - %d vendor%s, %d listing%s logged|r",
+            "|cff9d9d9d%d item%s - %d vendor%s, %d listing%s - %s|r",
             #entries, #entries == 1 and "" or "s",
             vendors, vendors == 1 and "" or "s",
-            totalItems, totalItems == 1 and "" or "s")
+            totalItems, totalItems == 1 and "" or "s",
+            days > 0 and (days .. "d avg") or "latest")
     end
 
     if scroll then
@@ -854,6 +919,31 @@ local function ScheduleSearch()
     end
 end
 
+local function SetPriceDays(days)
+    local db = EnsureDB()
+    if db.priceDays == days then return end
+    db.priceDays = days
+    priceCache = {}
+    if priceButton then priceButton:SetText(PriceButtonText()) end
+    Refresh()
+end
+
+local function ShowPriceMenu()
+    local current = EnsureDB().priceDays
+    local menu = {}
+    for _, basis in ipairs(PRICE_BASES) do
+        local days = basis.days
+        menu[#menu + 1] = {
+            text = days <= 0 and "Latest scan" or (basis.label .. " average"),
+            disabled = days == current,
+            onClick = function() SetPriceDays(days) end,
+        }
+    end
+    if KwaLite.ShowContextMenu then
+        KwaLite:ShowContextMenu(menu)
+    end
+end
+
 local function CreatePanel(parent)
     if panel then return panel end
     panel = CreateFrame("Frame", nil, parent)
@@ -886,6 +976,23 @@ local function CreatePanel(parent)
     onlyProfitableLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     onlyProfitableLabel:SetPoint("LEFT", onlyProfitableCheck, "RIGHT", 1, 0)
     onlyProfitableLabel:SetText("Only profitable")
+
+    priceButton = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    priceButton:SetSize(104, 20)
+    priceButton:SetPoint("TOPRIGHT", panel, "TOPRIGHT", 0, -24)
+    priceButton:SetText(PriceButtonText())
+    priceButton:SetScript("OnClick", function() ShowPriceMenu() end)
+    priceButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Auction price basis", 1, 0.82, 0)
+        GameTooltip:AddLine(
+            "Latest uses the most recent scan. A day range averages that many days of Auctionator daily low prices, which is steadier than a single scan.",
+            1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    priceButton:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
 
     statusLabel = panel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     statusLabel:SetPoint("TOPLEFT", panel, "TOPLEFT", 1, -47)
