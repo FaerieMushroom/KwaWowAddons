@@ -15,6 +15,7 @@ ADDONS=(
     "KwaProfiler"
     "KwaBankSearch"
     "KwaBookmarker"
+    "KwaProfitableVendors"
 )
 
 for addon in "${ADDONS[@]}"; do

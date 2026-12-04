@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: KwaProfitableVendors (WoW Forever)
+## Notes: Logs vendor stock and ranks items by vendor cost versus Auctionator price.
+## SavedVariables: KwaProfitableVendorsDB
+## Dependencies: KwaLite
+## OptionalDeps: Auctionator, AzerothGPS
+
+KwaProfitableVendors.lua
